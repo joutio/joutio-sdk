@@ -56,6 +56,7 @@ Les services déclarent `joutio-microservice-core` (domain) et `joutio-microserv
 | `CommandGatewayRetryAutoConfiguration` | `joutio.axon.command-bus.max-retries` (3), `.retry-backoff` (100 ms) | `CommandGateway` qui réessaie les conflits de séquence et les échecs de routage, jamais un refus métier |
 | `CapabilityDiscoveryAutoConfiguration` | `joutio.axon.command-bus.capabilities-retention` (2 min) | capacités des membres du bus stables malgré un échec HTTP (remplace l'ignore-listing d'Axon) |
 | `AxonGrpcAutoConfiguration` | `joutio.axon.grpc.port` (8124), `.client-id` (`HOSTNAME`), `.membership-refresh` (30 s), `.capabilities-timeout` (3 s), `.capabilities-retention` (2 min), `.shutdown-grace` (10 s), `.query-timeout` (10 s) | serveur gRPC du pod (threads virtuels), membres et capacités des pairs relus à chaque intervalle et à chaque heartbeat de découverte, JWT M2M `server-client` exigé ; bus de requêtes `@Primary` (`distributedQueryBus`) ; jauges `joutio.axon.grpc.members` et `joutio.axon.subscription.active`, timer `joutio.axon.grpc.query`, compteur `joutio.axon.subscription.updates` ; membres dans l'instantané console et `GET /internal/console/members` (la console y lit les handlers de chaque application) |
+| `NotifiedEventStoreAutoConfiguration` | `axon.eventstore.*` (`fetch-delay` 5 s, défaut du SDK) | event store embarqué `NotifiedEventStore` : `NOTIFY axon_events` dans la transaction qui enregistre des événements, `EventStoreNotificationListener` (`LISTEN` sur une connexion dédiée, hors pool) qui réveille la lecture de l'event store à chaque commit d'une autre réplique ; le publisher Kafka ne dépend plus de `fetch-delay` |
 | `TrackingProcessorDefaultsAutoConfiguration` | `joutio.axon.event-availability-timeout` (15 s), `axon.eventhandling.tokenstore.claim-timeout` (30 s, défaut du SDK) | réglages communs de tous les tracking processors ; token initial en tête pour les groupes `@Saga` |
 | `LocalProcessingGroupsAutoConfiguration` | `joutio.axon.local-groups` | subscribing processors sur l'event bus du pod (pas Kafka) : handlers dans l'unité de travail qui publie, événements de ce pod seulement, exception journalisée sans annuler la commande ; pour émettre une requête vivante de flux d'agrégat |
 | `InstanceScopedProcessingGroupsAutoConfiguration` | `joutio.axon.instance-scoped-groups` | subscribing processors sur une source Kafka partagée par pod : un consumer, group `<application>.<HOSTNAME>`, fin du topic, aucun offset commité, aucun token |
@@ -153,6 +154,9 @@ Release par `lib-release.yml`. Une évolution du SDK suit la chaîne :
 - `SimpleDiscoveryClient` n'émet pas de heartbeat : le SDK en ré-émet un toutes les 30 s
   (`axon.distributed.spring-cloud.heartbeat-interval`) pour rafraîchir les capacités. C'est aussi le cas en prod :
   Spring Cloud ajoute toujours un `SimpleDiscoveryClient` au composite.
+- **Event store notifié** : le bean `eventBus` d'Axon est remplacé par `NotifiedEventStore` (même réglages
+  `axon.eventstore.*`). Ne pas déclarer d'autre `EventStore` dans un service : il perdrait le `NOTIFY`, et le publisher
+  Kafka retomberait sur `fetch-delay` (5 s) pour les événements des autres répliques.
 - **Boucles au repos** (publisher, réservations, heartbeat, membership, fetch Kafka, console) : défauts espacés pour la
   sobriété du cluster, voir [coût au repos](../../docs/backend/axon.md#coût-au-repos). Ne pas les resserrer sans mesure.
 - `enable-accept-all-commands=false` : chaque nœud n'annonce que ses propres handlers.

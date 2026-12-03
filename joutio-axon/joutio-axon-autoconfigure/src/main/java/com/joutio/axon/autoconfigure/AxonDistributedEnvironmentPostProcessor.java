@@ -53,10 +53,10 @@ public class AxonDistributedEnvironmentPostProcessor implements EnvironmentPostP
         // Nom en clair : référencer la classe chargerait Hibernate, optionnel pour ce module.
         defaultProperties.put("spring.jpa.properties.hibernate.dialect", BYTEA_DIALECT);
 
-        // Le pod qui publie vers Kafka publie aussitôt ses propres événements, mais ne voit ceux commités
-        // par une autre réplique qu'en relisant l'event store : 500 ms au lieu de 1 s par défaut. Chaque
-        // relecture est une transaction, même au repos : 100 ms coûtait 10 transactions/s par service.
-        defaultProperties.put("axon.eventstore.fetch-delay", "500ms");
+        // Le pod qui publie vers Kafka est réveillé par le NOTIFY de chaque commit d'événements, d'où qu'il vienne
+        // (NotifiedEventStore) : la relecture périodique de l'event store n'est plus qu'un filet, pour une
+        // notification perdue pendant une reconnexion. Chaque relecture est une transaction, même au repos.
+        defaultProperties.put("axon.eventstore.fetch-delay", "5s");
         // Réservation d'un segment : un worker au repos la prolonge toutes les
         // joutio.axon.event-availability-timeout (15 s), qui doit rester sous ce délai. Un segment
         // d'un pod disparu sans le libérer est repris après ce délai.

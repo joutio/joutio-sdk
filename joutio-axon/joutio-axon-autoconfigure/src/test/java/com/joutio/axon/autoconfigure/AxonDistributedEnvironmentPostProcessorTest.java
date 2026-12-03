@@ -57,10 +57,10 @@ class AxonDistributedEnvironmentPostProcessorTest {
     }
 
     @Test
-    void publishesCrossPodEventsWithinHalfASecond() {
+    void rereadsTheEventStoreOnlyAsAFallbackToCommitNotifications() {
         postProcessor.postProcessEnvironment(environment, new SpringApplication());
 
-        assertThat(environment.getProperty("axon.eventstore.fetch-delay")).isEqualTo("500ms");
+        assertThat(environment.getProperty("axon.eventstore.fetch-delay")).isEqualTo("5s");
     }
 
     @Test

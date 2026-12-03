@@ -104,6 +104,19 @@
             <optional>true</optional>
         </dependency>
 
+        <!-- NOTIFY dans la transaction JPA de l'event store : JPA fourni par le starter data-jpa des services. -->
+        <dependency>
+            <groupId>jakarta.persistence</groupId>
+            <artifactId>jakarta.persistence-api</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <!-- LISTEN/NOTIFY de l'event store (PGConnection) : driver fourni par les services. -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <optional>true</optional>
+        </dependency>
+
         <dependency>
             <groupId>org.axonframework</groupId>
             <artifactId>axon-tracing-opentelemetry</artifactId>
@@ -138,12 +151,6 @@
             <scope>test</scope>
         </dependency>
 
-        <!-- Tests de l'auto-configuration DLQ : EntityManagerFactory (mock) -->
-        <dependency>
-            <groupId>jakarta.persistence</groupId>
-            <artifactId>jakarta.persistence-api</artifactId>
-            <scope>test</scope>
-        </dependency>
 
         <!-- Tests sur le vrai schéma Axon (PostgreSQL, payloads bytea) -->
         <dependency>
@@ -166,11 +173,6 @@
         <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>junit-jupiter</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.postgresql</groupId>
-            <artifactId>postgresql</artifactId>
             <scope>test</scope>
         </dependency>
 

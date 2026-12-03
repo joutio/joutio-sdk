@@ -17,3 +17,4 @@ com.joutio.axon.autoconfigure.AccountErasureAutoConfiguration
 com.joutio.axon.autoconfigure.CommandGatewayRetryAutoConfiguration
 com.joutio.axon.autoconfigure.CapabilityDiscoveryAutoConfiguration
 com.joutio.axon.autoconfigure.AxonGrpcAutoConfiguration
+com.joutio.axon.autoconfigure.NotifiedEventStoreAutoConfiguration
