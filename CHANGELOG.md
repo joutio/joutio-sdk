@@ -1,3 +1,14 @@
+## [0.2.0](https://github.com/joutio/joutio-sdk/compare/v0.1.0...v0.2.0) (2026-12-03)
+
+### ⚠ BREAKING CHANGES
+
+* **axon:** joutio.axon.local-groups and
+LocalProcessingGroupsAutoConfiguration are removed.
+
+### Features
+
+* **axon:** remove local processing groups ([859b38b](https://github.com/joutio/joutio-sdk/commit/859b38b79229efa2c9ea268109b7b9476f557c41))
+
 ## [0.1.0](https://github.com/joutio/joutio-sdk/compare/v0.0.3...v0.1.0) (2026-12-03)
 
 ### Features
