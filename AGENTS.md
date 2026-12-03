@@ -55,8 +55,8 @@ Les services déclarent `joutio-microservice-core` (domain) et `joutio-microserv
 | `AxonDistributed*AutoConfiguration` | `axon.distributed.*` (défauts du SDK) | transport Kafka, enregistrement local, heartbeat, tracing et métriques Axon (bus, processors, segments réclamés, consumers Kafka de la source via `MeteredConsumerFactory`) |
 | `CommandGatewayRetryAutoConfiguration` | `joutio.axon.command-bus.max-retries` (3), `.retry-backoff` (100 ms) | `CommandGateway` qui réessaie les conflits de séquence et les échecs de routage, jamais un refus métier |
 | `CapabilityDiscoveryAutoConfiguration` | `joutio.axon.command-bus.capabilities-retention` (2 min) | capacités des membres du bus stables malgré un échec HTTP (remplace l'ignore-listing d'Axon) |
-| `AxonGrpcAutoConfiguration` | `joutio.axon.grpc.port` (8124), `.client-id` (`HOSTNAME`), `.membership-refresh` (10 s), `.capabilities-timeout` (3 s), `.capabilities-retention` (2 min), `.shutdown-grace` (10 s), `.query-timeout` (10 s) | serveur gRPC du pod (threads virtuels), membres et capacités des pairs relus à chaque intervalle et à chaque heartbeat de découverte, JWT M2M `server-client` exigé ; bus de requêtes `@Primary` (`distributedQueryBus`) ; jauges `joutio.axon.grpc.members` et `joutio.axon.subscription.active`, timer `joutio.axon.grpc.query`, compteur `joutio.axon.subscription.updates` ; membres dans l'instantané console et `GET /internal/console/members` (la console y lit les handlers de chaque application) |
-| `TrackingProcessorDefaultsAutoConfiguration` | `joutio.axon.event-availability-timeout` (5 s) | réglages communs de tous les tracking processors ; token initial en tête pour les groupes `@Saga` |
+| `AxonGrpcAutoConfiguration` | `joutio.axon.grpc.port` (8124), `.client-id` (`HOSTNAME`), `.membership-refresh` (30 s), `.capabilities-timeout` (3 s), `.capabilities-retention` (2 min), `.shutdown-grace` (10 s), `.query-timeout` (10 s) | serveur gRPC du pod (threads virtuels), membres et capacités des pairs relus à chaque intervalle et à chaque heartbeat de découverte, JWT M2M `server-client` exigé ; bus de requêtes `@Primary` (`distributedQueryBus`) ; jauges `joutio.axon.grpc.members` et `joutio.axon.subscription.active`, timer `joutio.axon.grpc.query`, compteur `joutio.axon.subscription.updates` ; membres dans l'instantané console et `GET /internal/console/members` (la console y lit les handlers de chaque application) |
+| `TrackingProcessorDefaultsAutoConfiguration` | `joutio.axon.event-availability-timeout` (15 s), `axon.eventhandling.tokenstore.claim-timeout` (30 s, défaut du SDK) | réglages communs de tous les tracking processors ; token initial en tête pour les groupes `@Saga` |
 | `LocalProcessingGroupsAutoConfiguration` | `joutio.axon.local-groups` | subscribing processors sur l'event bus du pod (pas Kafka) : handlers dans l'unité de travail qui publie, événements de ce pod seulement, exception journalisée sans annuler la commande ; pour émettre une requête vivante de flux d'agrégat |
 | `InstanceScopedProcessingGroupsAutoConfiguration` | `joutio.axon.instance-scoped-groups` | subscribing processors sur une source Kafka partagée par pod : un consumer, group `<application>.<HOSTNAME>`, fin du topic, aucun offset commité, aucun token |
 | `SegmentedProcessingGroupsAutoConfiguration` + `SegmentRebalancer` | `joutio.axon.processors.<groupe>.segments`, `joutio.axon.rebalance-interval` (30 s) | groupe global segmenté, un thread par segment ; répartition des segments entre répliques découvertes ; métriques `joutio.axon.rebalancer.*` |
@@ -83,10 +83,10 @@ Les défauts sont posés en priorité la plus basse. Un service ne redéclare **
   - pause/démarrage, reset de processor (à l'arrêt), split/merge, libération d'un segment tenu par le pod
     (`/segments/{id}/release`) ;
   - lecture de l'event store et des événements planifiés.
-- Agent : `joutio.axon.console.enabled=true` pousse un instantané (`ConsoleSnapshot` v2) toutes les 15 s vers
+- Agent : `joutio.axon.console.enabled=true` pousse un instantané (`ConsoleSnapshot` v2) toutes les 30 s (`joutio.axon.console.interval`) vers
   `joutio-console` : processors, segments et leur lag, claims du token store (`TokenClaims`, `token_entry`), DLQ,
   membres du bus. `tokenOwner` est l'`owner` du pod dans `token_entry` (nœud par défaut d'Axon, `pid@hôte`).
-- `ProcessorLagMonitor` : lag des segments tenus par le pod, toutes les 15 s, partition par partition
+- `ProcessorLagMonitor` : lag des segments tenus par le pod, toutes les 30 s, partition par partition
   (`TokenPositions` : offsets Kafka, index de l'event store) ; jauge `joutio.axon.console.processor.lag`.
 - `MessageMetricsHandlerInterceptor` mesure aussi `joutio.axon.event.age` (publication → traitement, hors replay).
 - Parité avec l'AxonIQ Platform : [console-axon](../../docs/ops/console-axon.md).
@@ -127,7 +127,7 @@ Release par `lib-release.yml`. Une évolution du SDK suit la chaîne :
   sur l'event store local au lieu de Kafka.
 - **Consumers éphémères d'Axon Kafka** : `StreamableKafkaMessageSource.createHeadToken()` et `createTokenAt()`
   d'Axon 4.12 ouvrent un consumer sans le fermer. Le SDK remplace le bean `streamableKafkaMessageSource` par
-  `ClosingStreamableKafkaMessageSource`, qui les ferme. Sans lui, le moniteur de lag (tête lue toutes les 15 s) fuit
+  `ClosingStreamableKafkaMessageSource`, qui les ferme. Sans lui, le moniteur de lag (tête lue toutes les 30 s) fuit
   un consumer par tour et par pod, jusqu'à l'`OutOfMemoryError` du scrape Prometheus (incident du 2026-12-03). La
   jauge `joutio_axon_kafka_consumers_open` doit rester stable au repos.
 - **Queue du flux Kafka** : elle s'obtient par `createHeadToken()`. `createTailToken()` renvoie `null`,
@@ -150,8 +150,11 @@ Release par `lib-release.yml`. Une évolution du SDK suit la chaîne :
   cache des autres services sont refusés (bus HTTP comme gRPC) ; relancer toute la stack.
 - `include-not-ready-addresses=true` : sans lui, un pod en démarrage n'est pas dans ses propres
   Endpoints et son seeder échoue (verrouillé par `SpringCloudCommandRouterLocalMemberTest`).
-- `SimpleDiscoveryClient` n'émet pas de heartbeat : le SDK en ré-émet un toutes les 10 s pour
-  rafraîchir les capacités.
+- `SimpleDiscoveryClient` n'émet pas de heartbeat : le SDK en ré-émet un toutes les 30 s
+  (`axon.distributed.spring-cloud.heartbeat-interval`) pour rafraîchir les capacités. C'est aussi le cas en prod :
+  Spring Cloud ajoute toujours un `SimpleDiscoveryClient` au composite.
+- **Boucles au repos** (publisher, réservations, heartbeat, membership, fetch Kafka, console) : défauts espacés pour la
+  sobriété du cluster, voir [coût au repos](../../docs/backend/axon.md#coût-au-repos). Ne pas les resserrer sans mesure.
 - `enable-accept-all-commands=false` : chaque nœud n'annonce que ses propres handlers.
 - Jauges et intercepteurs de métriques Axon : les enregistrer sur `ApplicationReadyEvent`, jamais
   pendant l'initialisation d'Axon (NPE, cycles de beans).

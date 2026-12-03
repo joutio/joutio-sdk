@@ -82,15 +82,16 @@ public class AxonDistributedFallbackRegistrationAutoConfiguration {
     }
 
     /**
-     * SimpleDiscoveryClient (utilisé en dev/local) est passif : il ne publie jamais
-     * de HeartbeatEvent tout seul, contrairement à Eureka, Consul ou Kubernetes
-     * Discovery en prod (qui ont leurs propres mécanismes natifs). On émet donc
-     * manuellement un HeartbeatEvent uniquement quand SimpleDiscoveryClient est
-     * détecté - y compris lorsqu'il est encapsulé dans un CompositeDiscoveryClient.
+     * SimpleDiscoveryClient est passif : il ne publie jamais de HeartbeatEvent tout seul. On émet
+     * donc un HeartbeatEvent périodique ({@code axon.distributed.spring-cloud.heartbeat-interval},
+     * 30 s par défaut du SDK) dès qu'un SimpleDiscoveryClient est présent, y compris encapsulé dans
+     * un CompositeDiscoveryClient.
      *
-     * En prod avec KubernetesDiscoveryClient, ce bean ne se créera jamais, car ce
-     * n'est pas une instance de SimpleDiscoveryClient - Kubernetes gère déjà ses
-     * propres événements de heartbeat.
+     * <p>C'est aussi le cas en prod : Spring Cloud Commons ajoute toujours un SimpleDiscoveryClient
+     * au CompositeDiscoveryClient, à côté de la découverte Kubernetes. Chaque heartbeat fait relire
+     * les capacités de tous les pairs (HTTP {@code /command-capabilities} et gRPC
+     * {@code Capabilities}) : son intervalle fixe le coût au repos du bus, qui croît avec le carré
+     * du nombre de pods.</p>
      */
     @Bean
     public SimpleDiscoveryHeartbeatEmitter simpleDiscoveryHeartbeatEmitter(
@@ -170,8 +171,8 @@ public class AxonDistributedFallbackRegistrationAutoConfiguration {
          * reste bloqué sur la liste découverte au boot → {@code No node known to accept command}).
          */
         @Scheduled(
-                fixedDelayString = "${axon.distributed.spring-cloud.heartbeat-interval:10000}",
-                initialDelayString = "${axon.distributed.spring-cloud.heartbeat-interval:10000}")
+                fixedDelayString = "${axon.distributed.spring-cloud.heartbeat-interval:30000}",
+                initialDelayString = "${axon.distributed.spring-cloud.heartbeat-interval:30000}")
         public void emitHeartbeat() {
             publisher.publishEvent(new HeartbeatEvent(this, heartbeatState.incrementAndGet()));
         }

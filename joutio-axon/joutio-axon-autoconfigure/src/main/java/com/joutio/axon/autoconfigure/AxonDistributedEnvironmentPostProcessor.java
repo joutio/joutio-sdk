@@ -53,9 +53,14 @@ public class AxonDistributedEnvironmentPostProcessor implements EnvironmentPostP
         // Nom en clair : référencer la classe chargerait Hibernate, optionnel pour ce module.
         defaultProperties.put("spring.jpa.properties.hibernate.dialect", BYTEA_DIALECT);
 
-        // Le pod qui publie vers Kafka ne voit les événements commités par un autre pod qu'en relisant
-        // l'event store : 100 ms au lieu de 1 s par défaut (lecture seule, aucune écriture).
-        defaultProperties.put("axon.eventstore.fetch-delay", "100ms");
+        // Le pod qui publie vers Kafka publie aussitôt ses propres événements, mais ne voit ceux commités
+        // par une autre réplique qu'en relisant l'event store : 500 ms au lieu de 1 s par défaut. Chaque
+        // relecture est une transaction, même au repos : 100 ms coûtait 10 transactions/s par service.
+        defaultProperties.put("axon.eventstore.fetch-delay", "500ms");
+        // Réservation d'un segment : un worker au repos la prolonge toutes les
+        // joutio.axon.event-availability-timeout (15 s), qui doit rester sous ce délai. Un segment
+        // d'un pod disparu sans le libérer est repris après ce délai.
+        defaultProperties.put(TrackingProcessorDefaultsAutoConfiguration.CLAIM_TIMEOUT_PROPERTY, "30s");
 
         defaultProperties.put("axon.kafka.enabled", true);
         defaultProperties.put("axon.kafka.default-topic", KafkaProperties.DEFAULT_TOPIC);
@@ -68,6 +73,10 @@ public class AxonDistributedEnvironmentPostProcessor implements EnvironmentPostP
         defaultProperties.put("axon.kafka.consumer.event-processor-mode", "tracking");
 
         defaultProperties.put("axon.kafka.consumer.auto-offset-reset", "earliest");
+        // Attente maximale d'un fetch sans donnée (500 ms par défaut) : le broker répond dès qu'un
+        // enregistrement arrive, donc aucune latence ajoutée. Au repos, chaque consumer ne fait plus
+        // qu'un fetch toutes les 5 s au lieu de deux par seconde.
+        defaultProperties.put("axon.kafka.consumer.properties[fetch.max.wait.ms]", "5000");
 
         // Découverte des pairs. Désactivée par défaut : en local on utilise
         // spring.cloud.discovery.client.simple.instances (URLs), en prod on active le

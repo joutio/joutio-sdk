@@ -1,6 +1,8 @@
 package com.joutio.axon.autoconfigure;
 
+import org.axonframework.extensions.kafka.KafkaProperties;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.SpringApplication;
 import org.springframework.core.env.StandardEnvironment;
 
@@ -55,10 +57,25 @@ class AxonDistributedEnvironmentPostProcessorTest {
     }
 
     @Test
-    void publishesCrossPodEventsWithinAHundredMilliseconds() {
+    void publishesCrossPodEventsWithinHalfASecond() {
         postProcessor.postProcessEnvironment(environment, new SpringApplication());
 
-        assertThat(environment.getProperty("axon.eventstore.fetch-delay")).isEqualTo("100ms");
+        assertThat(environment.getProperty("axon.eventstore.fetch-delay")).isEqualTo("500ms");
+    }
+
+    @Test
+    void keepsIdleWorkersClaimsForThirtySeconds() {
+        postProcessor.postProcessEnvironment(environment, new SpringApplication());
+
+        assertThat(environment.getProperty("axon.eventhandling.tokenstore.claim-timeout")).isEqualTo("30s");
+    }
+
+    @Test
+    void waitsFiveSecondsForAnEmptyKafkaFetch() {
+        postProcessor.postProcessEnvironment(environment, new SpringApplication());
+
+        KafkaProperties kafka = Binder.get(environment).bind("axon.kafka", KafkaProperties.class).get();
+        assertThat(kafka.buildConsumerProperties()).containsEntry("fetch.max.wait.ms", "5000");
     }
 
     @Test

@@ -10,7 +10,7 @@ import java.time.Duration;
  * @param port                  port du serveur gRPC du pod (8124), publié en port nommé {@code grpc}
  * @param clientId              nom du membre ; défaut {@code HOSTNAME} (nom du pod), sinon
  *                              {@code <application>@<hôte>:<port>}
- * @param membershipRefresh     intervalle de relecture des capacités des pairs (10 s)
+ * @param membershipRefresh     intervalle de relecture des capacités des pairs (30 s), en plus de chaque heartbeat de découverte
  * @param capabilitiesTimeout   délai d'un appel {@code Capabilities} (3 s)
  * @param capabilitiesRetention durée pendant laquelle un pair encore découvert mais illisible garde ses
  *                              dernières capacités (2 min)
@@ -31,7 +31,7 @@ public record AxonGrpcProperties(Integer port,
 
     public AxonGrpcProperties {
         port = port == null ? DEFAULT_PORT : port;
-        membershipRefresh = membershipRefresh == null ? Duration.ofSeconds(10) : membershipRefresh;
+        membershipRefresh = membershipRefresh == null ? Duration.ofSeconds(30) : membershipRefresh;
         capabilitiesTimeout = capabilitiesTimeout == null ? Duration.ofSeconds(3) : capabilitiesTimeout;
         capabilitiesRetention = capabilitiesRetention == null ? Duration.ofMinutes(2) : capabilitiesRetention;
         shutdownGrace = shutdownGrace == null ? Duration.ofSeconds(10) : shutdownGrace;

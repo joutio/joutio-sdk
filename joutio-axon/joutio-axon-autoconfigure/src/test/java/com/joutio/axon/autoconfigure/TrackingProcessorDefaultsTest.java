@@ -79,7 +79,7 @@ class TrackingProcessorDefaultsTest {
 
     @Test
     void properties_defaultToFiveSecondsAndRejectNonPositive() {
-        assertThat(new TrackingProcessorProperties(null).eventAvailabilityTimeout()).isEqualTo(Duration.ofSeconds(5));
+        assertThat(new TrackingProcessorProperties(null).eventAvailabilityTimeout()).isEqualTo(Duration.ofSeconds(15));
         assertThatThrownBy(() -> new TrackingProcessorProperties(Duration.ZERO))
                 .isInstanceOf(IllegalArgumentException.class);
     }

@@ -33,7 +33,7 @@ import java.util.stream.Collectors;
 public class TrackingProcessorDefaultsAutoConfiguration {
 
     static final String CLAIM_TIMEOUT_PROPERTY = "axon.eventhandling.tokenstore.claim-timeout";
-    private static final Duration DEFAULT_CLAIM_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration DEFAULT_CLAIM_TIMEOUT = Duration.ofSeconds(30);
 
     @Bean
     public TrackingProcessorDefaults trackingProcessorDefaults(TrackingProcessorProperties properties,
