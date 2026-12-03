@@ -1,6 +1,14 @@
 package com.joutio.axon.autoconfigure;
 
 import org.apache.kafka.clients.admin.NewTopic;
+import org.axonframework.extensions.kafka.autoconfig.KafkaAutoConfiguration;
+import org.axonframework.extensions.kafka.eventhandling.KafkaMessageConverter;
+import org.axonframework.extensions.kafka.eventhandling.consumer.ConsumerFactory;
+import org.axonframework.extensions.kafka.eventhandling.consumer.Fetcher;
+import org.axonframework.extensions.kafka.eventhandling.consumer.streamable.KafkaEventMessage;
+import org.axonframework.extensions.kafka.eventhandling.consumer.streamable.SortedKafkaMessageBuffer;
+import org.axonframework.extensions.kafka.eventhandling.consumer.streamable.StreamableKafkaMessageSource;
+import org.axonframework.serialization.Serializer;
 import org.axonframework.config.ConfigurerModule;
 import org.axonframework.config.ProcessingGroup;
 import org.axonframework.eventhandling.TrackedEventMessage;
@@ -9,9 +17,14 @@ import org.axonframework.messaging.StreamableMessageSource;
 import org.axonframework.springboot.autoconfig.AxonAutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureBefore;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.Environment;
+
+import java.util.List;
 
 /**
  * Event processing Axon distribué sur Kafka.
@@ -25,7 +38,7 @@ import org.springframework.core.env.Environment;
  * donc pas contraint par Kafka, seulement par l'unicité dans le token store du service.</p>
  */
 @AutoConfiguration
-@AutoConfigureBefore(AxonAutoConfiguration.class)
+@AutoConfigureBefore({AxonAutoConfiguration.class, KafkaAutoConfiguration.class})
 public class AxonDistributedKafkaAutoConfiguration {
 
     private static final String KAFKA_STREAMABLE_SOURCE_BEAN = "streamableKafkaMessageSource";
@@ -57,6 +70,29 @@ public class AxonDistributedKafkaAutoConfiguration {
                     throw new IllegalStateException(
                             "Event handler type [" + type.getName() + "] must declare @ProcessingGroup.");
                 }));
+    }
+
+    /**
+     * Remplace la source streamable d'Axon Kafka (même nom de bean, mêmes réglages) par
+     * {@link ClosingStreamableKafkaMessageSource}, qui ferme les consumers de ses tokens de tête et de date.
+     */
+    @Bean(KAFKA_STREAMABLE_SOURCE_BEAN)
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(name = "axon.kafka.fetcher.enabled", havingValue = "true", matchIfMissing = true)
+    public <K, V> StreamableKafkaMessageSource<K, V> streamableKafkaMessageSource(
+            KafkaProperties properties,
+            @Qualifier("eventSerializer") Serializer eventSerializer,
+            ConsumerFactory<K, V> kafkaConsumerFactory,
+            Fetcher<K, V, KafkaEventMessage> kafkaFetcher,
+            KafkaMessageConverter<K, V> kafkaMessageConverter) {
+        return new ClosingStreamableKafkaMessageSource<>(
+                StreamableKafkaMessageSource.<K, V>builder()
+                        .serializer(eventSerializer)
+                        .fetcher(kafkaFetcher)
+                        .messageConverter(kafkaMessageConverter)
+                        .bufferFactory(() -> new SortedKafkaMessageBuffer<>(properties.getFetcher().getBufferSize())),
+                kafkaConsumerFactory,
+                List.of(properties.getDefaultTopic()));
     }
 
     /**

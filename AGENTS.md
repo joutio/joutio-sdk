@@ -125,6 +125,11 @@ Release par `lib-release.yml`. Une évolution du SDK suit la chaîne :
   perd le timeout commun (et une saga son démarrage en tête de flux).
 - **Segments** : ne jamais passer par `axon.eventhandling.processors.*`, qui rebrancherait le groupe
   sur l'event store local au lieu de Kafka.
+- **Consumers éphémères d'Axon Kafka** : `StreamableKafkaMessageSource.createHeadToken()` et `createTokenAt()`
+  d'Axon 4.12 ouvrent un consumer sans le fermer. Le SDK remplace le bean `streamableKafkaMessageSource` par
+  `ClosingStreamableKafkaMessageSource`, qui les ferme. Sans lui, le moniteur de lag (tête lue toutes les 15 s) fuit
+  un consumer par tour et par pod, jusqu'à l'`OutOfMemoryError` du scrape Prometheus (incident du 2026-12-03). La
+  jauge `joutio_axon_kafka_consumers_open` doit rester stable au repos.
 - **Queue du flux Kafka** : elle s'obtient par `createHeadToken()`. `createTailToken()` renvoie `null`,
   donc le début du topic : un nouveau pod rejouerait tout.
 - **Découverte** :
