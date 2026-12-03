@@ -1,3 +1,9 @@
+## [0.1.0](https://github.com/joutio/joutio-sdk/compare/v0.0.3...v0.1.0) (2026-12-03)
+
+### Features
+
+* **axon:** wake event store readers on commit with Postgres LISTEN/NOTIFY ([e89fe17](https://github.com/joutio/joutio-sdk/commit/e89fe17fccdaf0d6c01fe1a76f4d63069661111f))
+
 ## [0.0.3](https://github.com/joutio/joutio-sdk/compare/v0.0.2...v0.0.3) (2026-12-03)
 
 ### Performance Improvements
