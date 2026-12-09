@@ -211,10 +211,13 @@ public final class JoutioArchitectureRules {
                 .allowEmptyShould(true);
     }
 
-    /** Un adaptateur entrant (tâche planifiée, contrôleur, écouteur) est un {@code @PrimaryAdapter}. */
+    /**
+     * Un adaptateur entrant (tâche planifiée, contrôleur, écouteur) est un {@code @PrimaryAdapter} ; ses records de
+     * requête et de réponse n'en sont pas.
+     */
     public static ArchRule primaryAdapters() {
         return classes().that().resideInAPackage("com.joutio.*.infrastructure.in..").and().areTopLevelClasses()
-                .and().areNotInterfaces()
+                .and().areNotInterfaces().and().areNotRecords()
                 .should().beAnnotatedWith(PrimaryAdapter.class)
                 .allowEmptyShould(true);
     }
