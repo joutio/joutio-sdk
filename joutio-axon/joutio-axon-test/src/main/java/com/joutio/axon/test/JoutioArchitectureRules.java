@@ -47,6 +47,9 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noFields;
  */
 public final class JoutioArchitectureRules {
 
+    /** Le port qu'un handler de commande d'agrégat peut recevoir ({@code joutio-microservice-core}). */
+    private static final String AGGREGATE_PORT = "com.joutio.microservice.core.domain.port.AggregatePort";
+
     private JoutioArchitectureRules() {
     }
 
@@ -144,11 +147,12 @@ public final class JoutioArchitectureRules {
 
     /**
      * Aucun I/O ni modèle de lecture dans un agrégat : ni port, ni type de {@code domain/query/} dans l'état d'une
-     * racine ou d'une entité, ni port en paramètre d'un handler de commande.
+     * racine ou d'une entité, ni port en paramètre d'un handler de commande, sauf un port annoté
+     * {@code @AggregatePort} (interne au service et synchrone, injecté par Axon).
      */
     public static ArchRule aggregatesDoNoIo() {
         return classes().that().areAssignableTo(Entity.class).and().areNotInterfaces()
-                .should(new ArchCondition<>("hold no port nor query model, and inject no port in a command handler") {
+                .should(new ArchCondition<>("hold no port nor query model, and inject no port but an @AggregatePort in a command handler") {
                     @Override
                     public void check(JavaClass type, ConditionEvents events) {
                         for (JavaField field : type.getFields()) {
@@ -160,6 +164,7 @@ public final class JoutioArchitectureRules {
                                 .filter(unit -> unit.isAnnotatedWith(CommandHandler.class))
                                 .forEach(unit -> unit.getRawParameterTypes().stream()
                                         .filter(raw -> raw.getPackageName().contains(".domain.port."))
+                                        .filter(raw -> !raw.isAnnotatedWith(AGGREGATE_PORT))
                                         .forEach(raw -> events.add(SimpleConditionEvent.violated(unit,
                                                 unit.getFullName() + " injects " + raw.getName()))));
                     }

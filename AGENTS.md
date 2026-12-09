@@ -19,7 +19,7 @@ Package racine `com.joutio`. Une release publie tous les modules à la même ver
 | `joutio-microservice-starter` | point d'entrée des `*-infrastructure` (autoconfigure + `joutio-axon-starter`) |
 | `joutio-axon-{starter,autoconfigure,deadline}` | Axon distribué : bus de commandes (axon-springcloud), transport Kafka, deadlines |
 | `joutio-axon-grpc` | bus gRPC entre pods ([axon](../../docs/backend/axon.md#bus-grpc-entre-pods)) : serveur du pod, canaux vers les pairs, membership (`joutio.membership.MembershipService`, proto dans `src/main/protobuf`), sécurité M2M, bus de requêtes (`GrpcDistributedQueryBus` côté dispatcher, `QueryGrpcService` côté fournisseur, `QueryCodec` et codec `EventEnvelopeModule`). Les commandes passent encore par axon-springcloud |
-| `joutio-axon-test` | `JoutioAxonMatchers` pour `AggregateTestFixture` |
+| `joutio-axon-test` | `JoutioAxonMatchers` pour `AggregateTestFixture`, `JoutioArchitectureRules` (règles ArchUnit de l'ADR 0004) |
 
 Les services déclarent `joutio-microservice-core` (domain) et `joutio-microservice-starter`
 (infrastructure), sans version : le BOM la fixe.
@@ -31,6 +31,9 @@ Les services déclarent `joutio-microservice-core` (domain) et `joutio-microserv
 - `JoutioConstants` : identité du compte système (bot) `SYSTEM_USER_ID`, `SYSTEM_USER_EMAIL`,
   `SYSTEM_USER_NAME`.
 - `Language` (`fr`/`en`, ISO 639-1, désérialisation stricte).
+- `@AggregatePort` (`domain.port`) : port secondaire qu'un handler de commande d'agrégat peut recevoir en paramètre
+  (injecté par Axon), interne au service et synchrone ; `JoutioArchitectureRules.aggregatesDoNoIo` refuse tout autre
+  port, et tout port dans l'état d'un agrégat.
 - `org.jspecify:jspecify` (version dans `joutio-parent`) : `@Nullable` des contrats `*-domain`, lu par l'OpenAPI du
   catalogue du BFF (un champ non annoté y est requis et non nul).
 - Recherche : `SearchRequest`, `FilterRequest`, `SortRequest`, `PageRequest` → `SearchResponse<T>`
