@@ -1,3 +1,13 @@
+## [0.4.0](https://github.com/joutio/joutio-sdk/compare/v0.3.0...v0.4.0) (2026-12-09)
+
+### ⚠ BREAKING CHANGES
+
+* **ddd:** enforce jMolecules stereotypes and value objects in the shared rules
+
+### Features
+
+* **ddd:** enforce jMolecules stereotypes and value objects in the shared rules ([d2d7b58](https://github.com/joutio/joutio-sdk/commit/d2d7b58992c65aaf0c13d448b4593551486592ed))
+
 ## [0.3.0](https://github.com/joutio/joutio-sdk/compare/v0.2.0...v0.3.0) (2026-12-09)
 
 ### ⚠ BREAKING CHANGES
