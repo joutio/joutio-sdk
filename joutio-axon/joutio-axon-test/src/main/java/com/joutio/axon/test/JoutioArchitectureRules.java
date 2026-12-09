@@ -1,0 +1,208 @@
+package com.joutio.axon.test;
+
+import com.tngtech.archunit.base.DescribedPredicate;
+import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaCodeUnit;
+import com.tngtech.archunit.core.domain.JavaField;
+import com.tngtech.archunit.lang.ArchCondition;
+import com.tngtech.archunit.lang.ArchRule;
+import com.tngtech.archunit.lang.CompositeArchRule;
+import com.tngtech.archunit.lang.ConditionEvents;
+import com.tngtech.archunit.lang.SimpleConditionEvent;
+import org.axonframework.commandhandling.CommandHandler;
+import org.axonframework.spring.stereotype.Aggregate;
+import org.jmolecules.archunit.JMoleculesArchitectureRules;
+import org.jmolecules.archunit.JMoleculesDddRules;
+import org.jmolecules.architecture.cqrs.QueryModel;
+import org.jmolecules.architecture.hexagonal.PrimaryPort;
+import org.jmolecules.architecture.hexagonal.SecondaryAdapter;
+import org.jmolecules.architecture.hexagonal.SecondaryPort;
+import org.jmolecules.ddd.types.AggregateRoot;
+import org.jmolecules.ddd.types.Entity;
+import org.jmolecules.ddd.types.Identifier;
+import org.jmolecules.event.types.DomainEvent;
+
+import java.util.stream.Stream;
+
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+/**
+ * Règles d'architecture communes des services (ADR 0004), à exécuter dans les tests du module {@code -infrastructure},
+ * qui voit le domaine et l'infrastructure :
+ *
+ * <pre>{@code
+ * @AnalyzeClasses(packages = "com.joutio.game", importOptions = ImportOption.DoNotIncludeTests.class)
+ * class ArchitectureTest {
+ *     @ArchTest
+ *     static final ArchRule architecture = JoutioArchitectureRules.all();
+ * }
+ * }</pre>
+ */
+public final class JoutioArchitectureRules {
+
+    private JoutioArchitectureRules() {
+    }
+
+    /** Toutes les règles. */
+    public static ArchRule all() {
+        return CompositeArchRule.of(layers())
+                .and(domainIsFrameworkFree())
+                .and(aggregateRoots())
+                .and(aggregatesDoNoIo())
+                .and(domainEvents())
+                .and(queryModels())
+                .and(ports())
+                .and(secondaryAdapters())
+                .and(JMoleculesDddRules.all())
+                .and(JMoleculesArchitectureRules.ensureHexagonal())
+                .allowEmptyShould(true);
+    }
+
+    /** {@code infrastructure → application → domain}, jamais l'inverse. */
+    public static ArchRule layers() {
+        return CompositeArchRule.of(noClasses().that().resideInAPackage("com.joutio.*.domain..")
+                        .should().dependOnClassesThat().resideInAnyPackage("com.joutio.*.application..",
+                                "com.joutio.*.infrastructure..")
+                        .because("le domaine ne connaît ni l'application ni l'infrastructure"))
+                .and(noClasses().that().resideInAPackage("com.joutio.*.application..")
+                        .should().dependOnClassesThat().resideInAPackage("com.joutio.*.infrastructure..")
+                        .because("l'application ne connaît pas l'infrastructure"));
+    }
+
+    /**
+     * Les records servis aux lecteurs (top-level de {@code domain/query}) sont des {@link QueryModel} ; les messages de
+     * requête sont les records imbriqués de l'interface {@code XxxQuery}.
+     */
+    public static ArchRule queryModels() {
+        return classes().that().resideInAPackage("com.joutio.*.domain.query..")
+                .and().areTopLevelClasses().and().areRecords()
+                .should().beAnnotatedWith(QueryModel.class)
+                .because("un record servi aux lecteurs est un modèle de lecture");
+    }
+
+    /** Ni Spring, ni JPA dans le domaine (seule exception : la recherche paginée du SDK). */
+    public static ArchRule domainIsFrameworkFree() {
+        return noClasses().that().resideInAPackage("com.joutio.*.domain..")
+                .should().dependOnClassesThat(frameworkOutsideSearch())
+                .because("un domain/ n'importe ni Spring ni JPA");
+    }
+
+    /**
+     * Types jMolecules : une classe {@code *Aggregate} est une racine {@link AggregateRoot} annotée {@code @Aggregate}, et
+     * réciproquement ; une {@link Entity} vit dans le package de sa racine, sans suffixe {@code Aggregate} ; un
+     * {@link Identifier} est un record ou un enum du domaine. Les annotations DDD de jMolecules ne remplacent pas ces
+     * types.
+     */
+    public static ArchRule aggregateRoots() {
+        return CompositeArchRule.of(classes().that().haveSimpleNameEndingWith("Aggregate")
+                        .and().resideInAPackage("..domain.aggregate..")
+                        .should().beAssignableTo(AggregateRoot.class)
+                        .andShould().beAnnotatedWith(Aggregate.class)
+                        .because("seule une racine porte le suffixe Aggregate"))
+                .and(classes().that().areAssignableTo(AggregateRoot.class).and().areNotInterfaces()
+                        .should().haveSimpleNameEndingWith("Aggregate")
+                        .andShould().beAnnotatedWith(Aggregate.class))
+                .and(classes().that().areAnnotatedWith(Aggregate.class)
+                        .should().beAssignableTo(AggregateRoot.class))
+                .and(classes().that().areAssignableTo(Entity.class).and().areNotAssignableTo(AggregateRoot.class)
+                        .and().areNotInterfaces()
+                        .should().resideInAPackage("com.joutio.*.domain.entity..")
+                        .andShould().haveSimpleNameEndingWith("Entity")
+                        .because("une entité du domaine vit dans domain/entity et son nom finit par Entity"))
+                .and(classes().that().resideInAPackage("com.joutio.*.domain.identifier..").and().areTopLevelClasses()
+                        .should().beAssignableTo(Identifier.class)
+                        .because("domain/identifier ne contient que des identifiants"))
+                .and(classes().that().resideInAPackage("com.joutio.*.domain.entity..").and().areTopLevelClasses()
+                        .should().beAssignableTo(Entity.class)
+                        .because("domain/entity ne contient que des entités"))
+                .and(classes().that().resideInAPackage("com.joutio.*.domain.aggregate..").and().areTopLevelClasses()
+                        .should().beAssignableTo(AggregateRoot.class)
+                        .because("domain/aggregate ne contient que des racines"))
+                .and(classes().that().areAssignableTo(Identifier.class).and().areNotInterfaces()
+                        .should().resideInAPackage("com.joutio.*.domain.identifier..")
+                        .andShould().haveSimpleNameEndingWith("Identifier")
+                        .andShould(beRecordOrEnum())
+                        .because("un identifiant s'appelle XxxIdentifier, sans abréviation"))
+                .and(noClasses().should().beAnnotatedWith(org.jmolecules.ddd.annotation.AggregateRoot.class)
+                        .orShould().beAnnotatedWith(org.jmolecules.ddd.annotation.Entity.class)
+                        .orShould().beAnnotatedWith(org.jmolecules.ddd.annotation.ValueObject.class)
+                        .orShould().beAnnotatedWith(org.jmolecules.ddd.annotation.Identity.class)
+                        .because("le domaine implémente les types jMolecules, pas leurs annotations"));
+    }
+
+    /**
+     * Aucun I/O ni modèle de lecture dans un agrégat : ni port, ni type de {@code domain/query/} dans l'état d'une
+     * racine ou d'une entité, ni port en paramètre d'un handler de commande.
+     */
+    public static ArchRule aggregatesDoNoIo() {
+        return classes().that().areAssignableTo(Entity.class).and().areNotInterfaces()
+                .should(new ArchCondition<>("hold no port nor query model, and inject no port in a command handler") {
+                    @Override
+                    public void check(JavaClass type, ConditionEvents events) {
+                        for (JavaField field : type.getFields()) {
+                            field.getAllInvolvedRawTypes().stream().filter(JoutioArchitectureRules::isPortOrQuery)
+                                    .forEach(raw -> events.add(SimpleConditionEvent.violated(field,
+                                            field.getFullName() + " holds " + raw.getName())));
+                        }
+                        Stream.<JavaCodeUnit>concat(type.getMethods().stream(), type.getConstructors().stream())
+                                .filter(unit -> unit.isAnnotatedWith(CommandHandler.class))
+                                .forEach(unit -> unit.getRawParameterTypes().stream()
+                                        .filter(raw -> raw.getPackageName().contains(".domain.port."))
+                                        .forEach(raw -> events.add(SimpleConditionEvent.violated(unit,
+                                                unit.getFullName() + " injects " + raw.getName()))));
+                    }
+                });
+    }
+
+    /** Tout événement du domaine est un {@link DomainEvent} jMolecules. */
+    public static ArchRule domainEvents() {
+        return classes().that().resideInAPackage("com.joutio.*.domain.event..").and().areRecords()
+                .should().beAssignableTo(DomainEvent.class)
+                .allowEmptyShould(true);
+    }
+
+    /** Les ports entrants sont des {@code @PrimaryPort}, les ports sortants des {@code @SecondaryPort}. */
+    public static ArchRule ports() {
+        return CompositeArchRule.of(classes().that().resideInAPackage("com.joutio.*.domain.port.in..")
+                        .and().areInterfaces().should().beAnnotatedWith(PrimaryPort.class).allowEmptyShould(true))
+                .and(classes().that().resideInAPackage("com.joutio.*.domain.port.out..")
+                        .and().areInterfaces().should().beAnnotatedWith(SecondaryPort.class).allowEmptyShould(true));
+    }
+
+    /** Une classe concrète qui implémente un port sortant est un {@code @SecondaryAdapter}. */
+    public static ArchRule secondaryAdapters() {
+        return classes().that(implementSecondaryPort()).should().beAnnotatedWith(SecondaryAdapter.class)
+                .allowEmptyShould(true);
+    }
+
+    private static ArchCondition<JavaClass> beRecordOrEnum() {
+        return new ArchCondition<>("be a record or an enum") {
+            @Override
+            public void check(JavaClass type, ConditionEvents events) {
+                if (!type.isRecord() && !type.isEnum()) {
+                    events.add(SimpleConditionEvent.violated(type, type.getName() + " is neither a record nor an enum"));
+                }
+            }
+        };
+    }
+
+    private static boolean isPortOrQuery(JavaClass raw) {
+        String pkg = raw.getPackageName();
+        return pkg.startsWith("com.joutio.") && (pkg.contains(".domain.port.") || pkg.endsWith(".domain.query")
+                || pkg.contains(".domain.query."));
+    }
+
+    private static DescribedPredicate<JavaClass> frameworkOutsideSearch() {
+        return DescribedPredicate.describe("Spring or JPA", type -> {
+            String name = type.getName();
+            return name.startsWith("org.springframework.") || name.startsWith("jakarta.persistence.");
+        });
+    }
+
+    private static DescribedPredicate<JavaClass> implementSecondaryPort() {
+        return DescribedPredicate.describe("implement a @SecondaryPort", type -> !type.isInterface()
+                && !type.getModifiers().contains(com.tngtech.archunit.core.domain.JavaModifier.ABSTRACT)
+                && type.getAllRawInterfaces().stream().anyMatch(i -> i.isAnnotatedWith(SecondaryPort.class)));
+    }
+}

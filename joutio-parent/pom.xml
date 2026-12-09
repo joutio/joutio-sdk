@@ -43,6 +43,10 @@
         <protobuf-maven-plugin.version>3.10.2</protobuf-maven-plugin.version>
         <db-scheduler.version>16.12.0</db-scheduler.version>
 
+        <!-- Vocabulaire DDD et hexagonal du domaine (ADR 0004), règles ArchUnit de joutio-axon-test. -->
+        <jmolecules.version>2026.0.0</jmolecules.version>
+        <archunit.version>1.5.1</archunit.version>
+
         <!-- Nullabilité des contrats (*Response, *EventResponse), lue par l'OpenAPI du BFF. -->
         <jspecify.version>1.0.0</jspecify.version>
 
@@ -88,6 +92,24 @@
                 <version>${spring-cloud.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
+            </dependency>
+
+            <dependency>
+                <groupId>org.jmolecules</groupId>
+                <artifactId>jmolecules-bom</artifactId>
+                <version>${jmolecules.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>com.tngtech.archunit</groupId>
+                <artifactId>archunit-junit5</artifactId>
+                <version>${archunit.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.tngtech.archunit</groupId>
+                <artifactId>archunit</artifactId>
+                <version>${archunit.version}</version>
             </dependency>
 
             <dependency>

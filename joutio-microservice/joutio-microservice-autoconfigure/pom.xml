@@ -15,6 +15,12 @@
     <packaging>jar</packaging>
 
     <dependencies>
+        <!-- Identifiants et value objects jMolecules à valeur unique sérialisés comme leur valeur (ADR 0004) : enregistré
+             auprès de Jackson2ObjectMapperBuilder, donc de l'ObjectMapper REST comme de celui d'Axon. -->
+        <dependency>
+            <groupId>org.jmolecules.integrations</groupId>
+            <artifactId>jmolecules-jackson</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.joutio</groupId>
             <artifactId>joutio-microservice-core</artifactId>
