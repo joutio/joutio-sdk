@@ -1,3 +1,9 @@
+## [0.4.1](https://github.com/joutio/joutio-sdk/compare/v0.4.0...v0.4.1) (2026-12-09)
+
+### Bug Fixes
+
+* **ddd:** exclude request and response records from the primary adapter rule ([71af3e2](https://github.com/joutio/joutio-sdk/commit/71af3e2f0ca73b3dd4d032dd3f3e99b28d6f6945))
+
 ## [0.4.0](https://github.com/joutio/joutio-sdk/compare/v0.3.0...v0.4.0) (2026-12-09)
 
 ### ⚠ BREAKING CHANGES
