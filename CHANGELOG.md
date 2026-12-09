@@ -1,3 +1,13 @@
+## [0.3.0](https://github.com/joutio/joutio-sdk/compare/v0.2.0...v0.3.0) (2026-12-09)
+
+### ⚠ BREAKING CHANGES
+
+* **ddd:** add jMolecules to the BOM and the shared ArchUnit rules
+
+### Features
+
+* **ddd:** add jMolecules to the BOM and the shared ArchUnit rules ([90231ce](https://github.com/joutio/joutio-sdk/commit/90231ce74a00c8500989af2c5b6924ad6cd027f2))
+
 ## [0.2.0](https://github.com/joutio/joutio-sdk/compare/v0.1.0...v0.2.0) (2026-12-03)
 
 ### ⚠ BREAKING CHANGES
