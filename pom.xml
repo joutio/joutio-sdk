@@ -6,7 +6,7 @@
 
     <groupId>com.joutio</groupId>
     <artifactId>joutio-sdk</artifactId>
-    <version>0.4.2</version>
+    <version>0.4.2-SNAPSHOT</version>
     <packaging>pom</packaging>
 
     <name>joutio-sdk</name>
