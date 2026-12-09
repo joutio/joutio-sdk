@@ -1,3 +1,9 @@
+## [0.5.0](https://github.com/joutio/joutio-sdk/compare/v0.4.2...v0.5.0) (2026-12-09)
+
+### Features
+
+* **architecture:** let aggregate command handlers receive an @AggregatePort ([a916bb5](https://github.com/joutio/joutio-sdk/commit/a916bb5095dc52095f4f228f41ca71e0d1eb3766))
+
 ## [0.4.2](https://github.com/joutio/joutio-sdk/compare/v0.4.1...v0.4.2) (2026-12-09)
 
 ### Bug Fixes
