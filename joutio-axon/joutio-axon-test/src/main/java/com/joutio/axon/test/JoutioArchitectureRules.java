@@ -13,19 +13,25 @@ import org.axonframework.commandhandling.CommandHandler;
 import org.axonframework.spring.stereotype.Aggregate;
 import org.jmolecules.archunit.JMoleculesArchitectureRules;
 import org.jmolecules.archunit.JMoleculesDddRules;
+import org.jmolecules.architecture.cqrs.Command;
 import org.jmolecules.architecture.cqrs.QueryModel;
+import org.jmolecules.architecture.hexagonal.PrimaryAdapter;
 import org.jmolecules.architecture.hexagonal.PrimaryPort;
 import org.jmolecules.architecture.hexagonal.SecondaryAdapter;
 import org.jmolecules.architecture.hexagonal.SecondaryPort;
 import org.jmolecules.ddd.types.AggregateRoot;
 import org.jmolecules.ddd.types.Entity;
+import org.jmolecules.ddd.annotation.Service;
 import org.jmolecules.ddd.types.Identifier;
+import org.jmolecules.ddd.types.ValueObject;
 import org.jmolecules.event.types.DomainEvent;
 
+import java.util.Map;
 import java.util.stream.Stream;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noFields;
 
 /**
  * Règles d'architecture communes des services (ADR 0004), à exécuter dans les tests du module {@code -infrastructure},
@@ -51,6 +57,11 @@ public final class JoutioArchitectureRules {
                 .and(aggregateRoots())
                 .and(aggregatesDoNoIo())
                 .and(domainEvents())
+                .and(commands())
+                .and(valueObjects())
+                .and(conceptsOverPrimitives())
+                .and(domainServices())
+                .and(primaryAdapters())
                 .and(queryModels())
                 .and(ports())
                 .and(secondaryAdapters())
@@ -155,6 +166,59 @@ public final class JoutioArchitectureRules {
                 });
     }
 
+    /** Toute commande du domaine est une {@link Command} jMolecules. */
+    public static ArchRule commands() {
+        return classes().that().resideInAPackage("com.joutio.*.domain.command..").and().areRecords()
+                .should().beAnnotatedWith(Command.class)
+                .because("une commande se déclare comme telle")
+                .allowEmptyShould(true);
+    }
+
+    /**
+     * {@code domain/model} ne contient que des concepts : des value objects (records {@link ValueObject}), des enums,
+     * et les constantes {@code XxxRules}.
+     */
+    public static ArchRule valueObjects() {
+        return classes().that().resideInAPackage("com.joutio.*.domain.model..").and().areTopLevelClasses()
+                .should(beValueObjectEnumOrRules())
+                .because("un concept du domaine est un value object nommé")
+                .allowEmptyShould(true);
+    }
+
+    /**
+     * L'état d'une racine ou d'une entité est fait de concepts : ni {@code String} ni {@code Map}. Une commande ou un
+     * événement ne porte pas de {@code Map} : une collection métier a son value object ({@code TopicTitles}…).
+     */
+    public static ArchRule conceptsOverPrimitives() {
+        return CompositeArchRule.of(noFields().that().areDeclaredInClassesThat().areAssignableTo(Entity.class)
+                        .and().areNotStatic()
+                        .should().haveRawType(String.class).orShould().haveRawType(Map.class)
+                        .because("l'état d'un agrégat est fait de value objects")
+                        .allowEmptyShould(true))
+                .and(noFields().that().areDeclaredInClassesThat().resideInAnyPackage("com.joutio.*.domain.command..",
+                                "com.joutio.*.domain.event..")
+                        .and().areNotStatic()
+                        .should().haveRawType(Map.class)
+                        .because("une collection métier a son value object")
+                        .allowEmptyShould(true));
+    }
+
+    /** Un service de l'application (règle partagée entre agrégats, compteurs) est un {@code @Service} jMolecules. */
+    public static ArchRule domainServices() {
+        return classes().that().resideInAPackage("com.joutio.*.application.service..").and().areTopLevelClasses()
+                .and().areNotInterfaces()
+                .should().beAnnotatedWith(Service.class)
+                .allowEmptyShould(true);
+    }
+
+    /** Un adaptateur entrant (tâche planifiée, contrôleur, écouteur) est un {@code @PrimaryAdapter}. */
+    public static ArchRule primaryAdapters() {
+        return classes().that().resideInAPackage("com.joutio.*.infrastructure.in..").and().areTopLevelClasses()
+                .and().areNotInterfaces()
+                .should().beAnnotatedWith(PrimaryAdapter.class)
+                .allowEmptyShould(true);
+    }
+
     /** Tout événement du domaine est un {@link DomainEvent} jMolecules. */
     public static ArchRule domainEvents() {
         return classes().that().resideInAPackage("com.joutio.*.domain.event..").and().areRecords()
@@ -182,6 +246,20 @@ public final class JoutioArchitectureRules {
             public void check(JavaClass type, ConditionEvents events) {
                 if (!type.isRecord() && !type.isEnum()) {
                     events.add(SimpleConditionEvent.violated(type, type.getName() + " is neither a record nor an enum"));
+                }
+            }
+        };
+    }
+
+    private static ArchCondition<JavaClass> beValueObjectEnumOrRules() {
+        return new ArchCondition<>("be a ValueObject record, an enum or XxxRules constants") {
+            @Override
+            public void check(JavaClass type, ConditionEvents events) {
+                boolean valueObject = type.isRecord() && type.isAssignableTo(ValueObject.class);
+                boolean rules = type.getSimpleName().endsWith("Rules") && !type.isRecord();
+                if (!valueObject && !type.isEnum() && !rules) {
+                    events.add(SimpleConditionEvent.violated(type, type.getName()
+                            + " is neither a ValueObject record, an enum nor XxxRules constants"));
                 }
             }
         };
