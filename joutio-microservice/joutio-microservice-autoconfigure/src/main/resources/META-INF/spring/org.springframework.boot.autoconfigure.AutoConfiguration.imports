@@ -9,3 +9,4 @@ com.joutio.microservice.autoconfigure.PasswordEncoderAutoConfiguration
 com.joutio.microservice.autoconfigure.WebSocketAutoConfiguration
 com.joutio.microservice.autoconfigure.SwaggerRootRedirectAutoConfiguration
 
+com.joutio.microservice.autoconfigure.JMoleculesJacksonAutoConfiguration

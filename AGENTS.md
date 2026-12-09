@@ -51,6 +51,7 @@ Les services déclarent `joutio-microservice-core` (domain) et `joutio-microserv
 | `ResourceServerAutoConfiguration` | `microservice.resource-server.enabled` | JWT (issuer + JWK) ; `RestTemplate` OAuth2 `server-client` **`@Primary`** |
 | `WebSocketAutoConfiguration` | `microservice.websocket.*` | STOMP/SockJS, JWT au `CONNECT`, heartbeats 10 s |
 | `CorsAutoConfiguration`, `SwaggerAutoConfiguration`, `ActuatorAutoConfiguration`, `ExceptionAutoConfiguration` | `microservice.*.enabled` | CORS, OpenAPI, Actuator, handler RFC 7807 + intercepteurs Axon |
+| `JMoleculesJacksonAutoConfiguration` | — | `JoutioJMoleculesModule` : value objects et identifiants à un attribut écrits et lus comme cet attribut (REST, bus, event store) ; remplace le module de jmolecules-jackson |
 | `ObservabilityAutoConfiguration` + `ObservabilityEnvironmentPostProcessor` | `microservice.observability.*` | Prometheus, tags `application`/`environment`/`version`, logs JSON ECS, tracing OTLP (désactivé par défaut) |
 | `AxonDistributed*AutoConfiguration` | `axon.distributed.*` (défauts du SDK) | transport Kafka, enregistrement local, heartbeat, tracing et métriques Axon (bus, processors, segments réclamés, consumers Kafka de la source via `MeteredConsumerFactory`) |
 | `CommandGatewayRetryAutoConfiguration` | `joutio.axon.command-bus.max-retries` (3), `.retry-backoff` (100 ms) | `CommandGateway` qui réessaie les conflits de séquence et les échecs de routage, jamais un refus métier |
@@ -176,6 +177,10 @@ Release par `lib-release.yml`. Une évolution du SDK suit la chaîne :
   consumer du pod. Ils restent non bloquants (envoi STOMP, appels asynchrones), sinon un handler lent
   retarde tous les groupes. Pas de DLQ ni de replay : une exception est journalisée, l'événement
   suivant est traité.
+- **jmolecules-jackson 0.34** (dé)sérialise l'attribut d'un value object sans contextualiser son (dé)sérialiseur : une
+  `Map` enveloppée (`QuestionContents`, `TopicTeam`…) échoue (clé nulle). `JoutioJMoleculesModule` corrige les deux sens ;
+  son auto-configuration retire le bean `jMoleculesModule`. Un test de contrat JSON d'un service enregistre
+  `JoutioJMoleculesModule`, jamais `JMoleculesModule`.
 - Un compteur métier passe par un port du domaine (ex. `GameMetricsPort`), implémenté en
   infrastructure avec `MeterRegistry`. Jamais de Micrometer dans `domain/`.
 - **Version de Spring Boot** : seule celle du parent `spring-boot-starter-parent` compte. Le `dependencyManagement`
