@@ -1,3 +1,9 @@
+## [0.4.2](https://github.com/joutio/joutio-sdk/compare/v0.4.1...v0.4.2) (2026-12-09)
+
+### Bug Fixes
+
+* **jackson:** contextualise the attribute of single-value value objects ([ee3eb45](https://github.com/joutio/joutio-sdk/commit/ee3eb4573867a8a35e6ac17890fe1d2731a02283))
+
 ## [0.4.1](https://github.com/joutio/joutio-sdk/compare/v0.4.0...v0.4.1) (2026-12-09)
 
 ### Bug Fixes
