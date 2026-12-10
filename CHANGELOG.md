@@ -1,3 +1,9 @@
+## [0.5.2](https://github.com/joutio/joutio-sdk/compare/v0.5.1...v0.5.2) (2026-12-10)
+
+### Bug Fixes
+
+* **grpc:** read the content of a search response back into its requested type ([0babdca](https://github.com/joutio/joutio-sdk/commit/0babdca576691efebb085870582bf673f5451ba5))
+
 ## [0.5.1](https://github.com/joutio/joutio-sdk/compare/v0.5.0...v0.5.1) (2026-12-10)
 
 ### Bug Fixes
