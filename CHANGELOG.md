@@ -1,3 +1,9 @@
+## [0.5.1](https://github.com/joutio/joutio-sdk/compare/v0.5.0...v0.5.1) (2026-12-10)
+
+### Bug Fixes
+
+* **jackson:** read a nullable single-value object back from null ([7158375](https://github.com/joutio/joutio-sdk/commit/7158375a44311aa45f12a0d5b24e84f9232b68ab))
+
 ## [0.5.0](https://github.com/joutio/joutio-sdk/compare/v0.4.2...v0.5.0) (2026-12-09)
 
 ### Features
