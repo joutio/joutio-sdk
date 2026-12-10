@@ -28,12 +28,15 @@ import java.lang.reflect.Executable;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.RecordComponent;
 
 /**
  * Le module de jmolecules-jackson, dont la (dé)sérialisation d'un value object ou d'un identifiant à un seul attribut
  * (écrit et lu comme cet attribut) est corrigée : jmolecules-jackson 0.34 prend le (dé)sérialiseur de l'attribut sans
  * le contextualiser, et une {@code Map} (ex. {@code QuestionContents}) échoue faute de (dé)sérialiseur de clé ou de
  * valeur. Le value object est construit par sa fabrique statique {@code of(attribut)}, sinon par son constructeur.
+ * Un attribut {@code @Nullable} d'un record s'écrit {@code null} et se relit en value object (ex. la période
+ * « depuis toujours » de leaderboard) ; sinon un {@code null} reste {@code null}.
  */
 public class JoutioJMoleculesModule extends JMoleculesModule {
 
@@ -93,7 +96,17 @@ public class JoutioJMoleculesModule extends JMoleculesModule {
                 return deserializer;
             }
             instantiator.setAccessible(true);
-            return new SingleValueDeserializer(description.getType(), attribute.getPrimaryType(), instantiator);
+            boolean nullable = acceptsNull(description.getBeanClass());
+            return new SingleValueDeserializer(description.getType(), attribute.getPrimaryType(), instantiator, nullable);
+        }
+
+        /** L'attribut unique d'un record est-il annoté {@code @Nullable} ? */
+        private static boolean acceptsNull(Class<?> type) {
+            if (!type.isRecord()) {
+                return false;
+            }
+            RecordComponent attribute = type.getRecordComponents()[0];
+            return attribute.getAnnotatedType().isAnnotationPresent(Nullable.class);
         }
 
         /** La fabrique statique {@code of(attribut)} du type, sinon son constructeur à un argument. */
@@ -118,16 +131,33 @@ public class JoutioJMoleculesModule extends JMoleculesModule {
 
         private final JavaType attributeType;
         private final Executable instantiator;
+        private final boolean nullable;
 
-        private SingleValueDeserializer(JavaType type, JavaType attributeType, Executable instantiator) {
+        private SingleValueDeserializer(JavaType type,
+                                        JavaType attributeType,
+                                        Executable instantiator,
+                                        boolean nullable) {
             super(type);
             this.attributeType = attributeType;
             this.instantiator = instantiator;
+            this.nullable = nullable;
         }
 
         @Override
         public Object deserialize(JsonParser parser, DeserializationContext context) throws IOException {
             Object attribute = context.readValue(parser, attributeType);
+            return instantiate(parser, attribute);
+        }
+
+        @Override
+        public @Nullable Object getNullValue(DeserializationContext context) throws JsonMappingException {
+            if (!nullable) {
+                return null;
+            }
+            return instantiate(context.getParser(), null);
+        }
+
+        private Object instantiate(JsonParser parser, @Nullable Object attribute) throws JsonMappingException {
             try {
                 if (instantiator instanceof Method factory) {
                     return factory.invoke(null, attribute);
