@@ -7,6 +7,7 @@ import com.joutio.axon.grpc.GrpcEndpoint;
 import com.joutio.axon.grpc.LocalMember;
 import com.joutio.microservice.core.domain.model.event.EventEnvelope;
 import com.joutio.microservice.core.infrastructure.axon.QueryResponseTypes;
+import com.joutio.microservice.core.infrastructure.in.api.response.SearchResponse;
 import io.axoniq.axonserver.grpc.query.QueryResponse;
 import org.axonframework.messaging.responsetypes.ResponseType;
 import org.axonframework.messaging.responsetypes.ResponseTypes;
@@ -138,6 +139,17 @@ class QueryCodecTest {
             assertThat(received.getMessage()).contains("Partie introuvable");
             assertThat(received.getDetails()).contains(details);
         });
+    }
+
+    @Test
+    void search_response_content_type_survives_the_wire() {
+        ResponseType<SearchResponse<Rank>> type = QueryResponseTypes.searchResponseOf(Rank.class);
+        SearchResponse<Rank> page = new SearchResponse<>(
+                List.of(new Rank("u", 7)), 0, 20, 1, 1, List.of(), true, true, false);
+
+        Object payload = exchange(new GenericQueryResponseMessage<>(page), type).getPayload();
+
+        assertThat(payload).isEqualTo(page);
     }
 
     private <R> QueryResponseMessage<R> exchange(QueryResponseMessage<?> response, ResponseType<R> type) {

@@ -1,6 +1,9 @@
 package com.joutio.axon.grpc.query;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.joutio.axon.grpc.LocalMember;
+import com.joutio.microservice.core.infrastructure.axon.SearchResponseType;
+import com.joutio.microservice.core.infrastructure.in.api.response.SearchResponse;
 import io.axoniq.axonserver.grpc.ErrorMessage;
 import io.axoniq.axonserver.grpc.query.QueryRequest;
 import io.axoniq.axonserver.grpc.query.QueryResponse;
@@ -24,7 +27,7 @@ import org.axonframework.queryhandling.QueryMessage;
 import org.axonframework.queryhandling.QueryResponseMessage;
 import org.axonframework.queryhandling.SubscriptionQueryMessage;
 import org.axonframework.queryhandling.SubscriptionQueryUpdateMessage;
-import org.axonframework.serialization.Serializer;
+import org.axonframework.serialization.json.JacksonSerializer;
 
 import java.lang.reflect.Array;
 import java.util.Collection;
@@ -35,13 +38,15 @@ import java.util.Optional;
  *
  * <p>S'appuie sur les sérialiseurs d'{@code axon-server-connector} ({@link QuerySerializer},
  * {@link SubscriptionMessageSerializer}), avec le sérialiseur Jackson du bus (codec {@link EventEnvelopeModule}).
- * Deux adaptations, reprises de l'ancien bus HTTP, gardent la forme des réponses :</p>
+ * Trois adaptations gardent la forme des réponses :</p>
  * <ul>
  *     <li>un {@code ResponseType} optionnel voyage en {@link RawOptionalResponseType} : Axon le dégraderait en
  *     réponse simple ;</li>
  *     <li>la réponse voyage sans {@link Optional} (l'élément, ou rien) et une collection voyage en tableau typé :
  *     le type des éléments survit au JSON. Le dispatcher reconstruit la forme attendue par
- *     {@link ResponseType#convert(Object)}.</li>
+ *     {@link ResponseType#convert(Object)} ;</li>
+ *     <li>le contenu d'une {@link SearchResponse} perd son type dans le JSON : le dispatcher le relit dans le type
+ *     demandé par {@link SearchResponseType}.</li>
  * </ul>
  */
 public class QueryCodec {
@@ -50,8 +55,10 @@ public class QueryCodec {
     private final String componentName;
     private final QuerySerializer querySerializer;
     private final SubscriptionMessageSerializer subscriptionSerializer;
+    private final ObjectMapper objectMapper;
 
-    public QueryCodec(Serializer serializer, LocalMember localMember) {
+    public QueryCodec(JacksonSerializer serializer, LocalMember localMember) {
+        this.objectMapper = serializer.getObjectMapper();
         this.clientId = localMember.clientId();
         this.componentName = localMember.componentName();
         AxonServerConfiguration configuration = new AxonServerConfiguration();
@@ -106,7 +113,35 @@ public class QueryCodec {
 
     /** Réponse reçue par le dispatcher, convertie vers le type attendu (y compris une erreur distante). */
     public <R> QueryResponseMessage<R> deserializeResponse(QueryResponse response, ResponseType<R> expectedType) {
-        return new ConvertingResponseMessage<>(expectedType, querySerializer.deserializeResponse(response));
+        return new ConvertingResponseMessage<>(typed(expectedType), querySerializer.deserializeResponse(response));
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private <R> ResponseType<R> typed(ResponseType<R> expectedType) {
+        if (expectedType instanceof SearchResponseType<?> searchType) {
+            return (ResponseType<R>) new TypedSearchResponseType(searchType.getExpectedResponseType(), objectMapper);
+        }
+        return expectedType;
+    }
+
+    /** Relit le contenu d'une page reçue, livré en maps, dans le type demandé. */
+    private static final class TypedSearchResponseType<E> extends SearchResponseType<E> {
+
+        private final Class<E> elementType;
+        private final ObjectMapper objectMapper;
+
+        private TypedSearchResponseType(Class<E> elementType, ObjectMapper objectMapper) {
+            super(elementType);
+            this.elementType = elementType;
+            this.objectMapper = objectMapper;
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public SearchResponse<E> convert(Object response) {
+            SearchResponse<Object> page = (SearchResponse<Object>) response;
+            return page.map(item -> objectMapper.convertValue(item, elementType));
+        }
     }
 
     public SubscriptionQuery serializeSubscription(SubscriptionQueryMessage<?, ?, ?> query, long permits) {

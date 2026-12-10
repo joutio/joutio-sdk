@@ -43,7 +43,8 @@ Les services déclarent `joutio-microservice-core` (domain) et `joutio-microserv
   types `com.joutio.` (fail-closed).
 - `QueryResponseTypes` : seule fabrique des `ResponseType` (`instanceOf`, `optionalInstanceOf`,
   `multipleInstancesOf`, `searchResponseOf`). `multipleInstancesOf` règle le cas
-  `List<EventEnvelope>` qu'Axon ne résout pas.
+  `List<EventEnvelope>` qu'Axon ne résout pas. Le bus gRPC relit le contenu d'une `SearchResponse` dans le type de
+  `searchResponseOf` (`QueryCodec`) : l'appelant reçoit des records, jamais des maps.
 - `SecurityHelper` (autoconfigure) : `getUserId()`, `getPrincipal()`… dans les contrôleurs
   seulement.
 
