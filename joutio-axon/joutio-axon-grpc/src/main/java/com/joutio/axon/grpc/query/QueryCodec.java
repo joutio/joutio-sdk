@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.joutio.axon.grpc.LocalMember;
 import com.joutio.microservice.core.infrastructure.axon.SearchResponseType;
 import com.joutio.microservice.core.infrastructure.in.api.response.SearchResponse;
+import io.axoniq.axonserver.grpc.SerializedObject;
 import io.axoniq.axonserver.grpc.ErrorMessage;
 import io.axoniq.axonserver.grpc.query.QueryRequest;
 import io.axoniq.axonserver.grpc.query.QueryResponse;
@@ -22,12 +23,15 @@ import org.axonframework.messaging.responsetypes.ResponseType;
 import org.axonframework.queryhandling.GenericQueryMessage;
 import org.axonframework.queryhandling.GenericQueryResponseMessage;
 import org.axonframework.queryhandling.GenericSubscriptionQueryMessage;
+import org.axonframework.queryhandling.GenericSubscriptionQueryUpdateMessage;
 import org.axonframework.queryhandling.NoHandlerForQueryException;
 import org.axonframework.queryhandling.QueryMessage;
 import org.axonframework.queryhandling.QueryResponseMessage;
 import org.axonframework.queryhandling.SubscriptionQueryMessage;
 import org.axonframework.queryhandling.SubscriptionQueryUpdateMessage;
 import org.axonframework.serialization.json.JacksonSerializer;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.google.protobuf.ByteString;
 
 import java.lang.reflect.Array;
 import java.util.Collection;
@@ -83,6 +87,9 @@ public class QueryCodec {
         if (response.isExceptional()) {
             return serializeResponse(response, requestId);
         }
+        if (responseType instanceof RawJsonResponseType) {
+            return serializeRawResponse(response, requestId);
+        }
         Object payload = response.getPayload();
         Object transported = forTransport(payload, responseType);
         if (transported == payload) {
@@ -93,6 +100,33 @@ public class QueryCodec {
                 transported == null ? responseType.getExpectedResponseType() : transported.getClass(),
                 transported, response.getMetaData());
         return serializeResponse(new GenericQueryResponseMessage<>(message), requestId);
+    }
+
+    /**
+     * Réponse brute : l'objet du handler est sérialisé une seule fois, dans le payload du fil ; le type du record de
+     * contrat n'est pas nécessaire au caller, qui relaie le JSON tel quel.
+     */
+    private QueryResponse serializeRawResponse(QueryResponseMessage<?> response, String requestId) {
+        Object payload = response.getPayload();
+        Object source = payload instanceof RawJson raw ? raw.source() : payload;
+        if (source == null) {
+            // Valeur absente (ressource pas encore projetée) : aucun payload, le caller reçoit null.
+            return querySerializer.serializeResponse(response, requestId).toBuilder().clearPayload().build();
+        }
+        byte[] data;
+        try {
+            data = objectMapper.writeValueAsBytes(source);
+        } catch (JsonProcessingException failure) {
+            throw new IllegalStateException("Impossible de sérialiser la réponse brute", failure);
+        }
+        SerializedObject serialized = SerializedObject.newBuilder()
+                .setData(ByteString.copyFrom(data))
+                .setType(source.getClass().getName())
+                .setRevision("")
+                .build();
+        return querySerializer.serializeResponse(response, requestId).toBuilder()
+                .setPayload(serialized)
+                .build();
     }
 
     private QueryResponse serializeResponse(QueryResponseMessage<?> response, String requestId) {
@@ -112,7 +146,17 @@ public class QueryCodec {
     }
 
     /** Réponse reçue par le dispatcher, convertie vers le type attendu (y compris une erreur distante). */
+    @SuppressWarnings({"unchecked", "rawtypes"})
     public <R> QueryResponseMessage<R> deserializeResponse(QueryResponse response, ResponseType<R> expectedType) {
+        if (expectedType instanceof RawJsonResponseType) {
+            if (response.hasErrorMessage()) {
+                return new ConvertingResponseMessage<>(typed(expectedType),
+                        querySerializer.deserializeResponse(response));
+            }
+            SerializedObject payload = response.getPayload();
+            RawJson raw = payload.getData().isEmpty() ? null : new RawJson(payload.getData().toStringUtf8());
+            return (QueryResponseMessage<R>) new GenericQueryResponseMessage<>(RawJson.class, raw);
+        }
         return new ConvertingResponseMessage<>(typed(expectedType), querySerializer.deserializeResponse(response));
     }
 
@@ -174,6 +218,20 @@ public class QueryCodec {
 
     public <U> SubscriptionQueryUpdateMessage<U> deserializeUpdate(QueryUpdate update) {
         return subscriptionSerializer.deserialize(update);
+    }
+
+    /** Update reçu par le dispatcher : brut si le type d'update attendu est {@link RawJsonResponseType}. */
+    @SuppressWarnings("unchecked")
+    public <U> SubscriptionQueryUpdateMessage<U> deserializeUpdate(QueryUpdate update, ResponseType<?> updateType) {
+        if (!(updateType instanceof RawJsonResponseType)) {
+            return subscriptionSerializer.deserialize(update);
+        }
+        if (update.hasErrorMessage()) {
+            return subscriptionSerializer.deserialize(update);
+        }
+        SerializedObject payload = update.getPayload();
+        RawJson raw = payload.getData().isEmpty() ? null : new RawJson(payload.getData().toStringUtf8());
+        return (SubscriptionQueryUpdateMessage<U>) GenericSubscriptionQueryUpdateMessage.asUpdateMessage(raw);
     }
 
     public QueryUpdateCompleteExceptionally completeExceptionally(Throwable failure) {

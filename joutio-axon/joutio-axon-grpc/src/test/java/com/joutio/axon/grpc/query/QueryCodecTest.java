@@ -13,6 +13,8 @@ import org.axonframework.messaging.responsetypes.ResponseType;
 import org.axonframework.messaging.responsetypes.ResponseTypes;
 import org.axonframework.queryhandling.GenericQueryMessage;
 import org.axonframework.queryhandling.GenericQueryResponseMessage;
+import org.axonframework.queryhandling.GenericSubscriptionQueryUpdateMessage;
+import org.axonframework.queryhandling.SubscriptionQueryUpdateMessage;
 import org.axonframework.queryhandling.QueryExecutionException;
 import org.axonframework.queryhandling.QueryMessage;
 import org.axonframework.queryhandling.QueryResponseMessage;
@@ -139,6 +141,62 @@ class QueryCodecTest {
             assertThat(received.getMessage()).contains("Partie introuvable");
             assertThat(received.getDetails()).contains(details);
         });
+    }
+
+    @Test
+    void raw_response_keeps_the_provider_json_without_binding_it() {
+        RawJsonResponseType type = new RawJsonResponseType(Rank.class);
+        QueryResponseMessage<?> response = new GenericQueryResponseMessage<>(RawJson.class, new RawJson(new Rank("u", 7)));
+
+        QueryResponse wire = codec.serializeResponse(response, type, "q");
+        QueryResponseMessage<RawJson> back = codec.deserializeResponse(wire, type);
+
+        assertThat(back.getPayload().json()).isEqualTo("{\"userId\":\"u\",\"rank\":7}");
+    }
+
+    @Test
+    void raw_response_type_survives_the_request_wire() {
+        QueryMessage<GetRank, RawJson> query = new GenericQueryMessage<>(new GetRank("u"),
+                new RawJsonResponseType(Rank.class));
+
+        QueryMessage<GetRank, RawJson> received = codec.deserializeRequest(codec.serializeRequest(query, 1, 1000, 0));
+
+        assertThat(received.getResponseType()).isInstanceOf(RawJsonResponseType.class);
+        assertThat(((RawJsonResponseType) received.getResponseType()).contractType()).isEqualTo(Rank.class);
+    }
+
+    @Test
+    void raw_absent_response_stays_absent() {
+        RawJsonResponseType type = new RawJsonResponseType(Rank.class);
+        QueryResponseMessage<?> response = new GenericQueryResponseMessage<>(RawJson.class, (RawJson) null);
+
+        QueryResponse wire = codec.serializeResponse(response, type, "q");
+
+        assertThat(codec.deserializeResponse(wire, type).getPayload()).isNull();
+    }
+
+    @Test
+    void raw_business_problem_survives_the_wire() {
+        RawJsonResponseType type = new RawJsonResponseType(Rank.class);
+        Map<String, Object> details = Map.of("type", "game/not-found");
+        QueryExecutionException problem = new QueryExecutionException("Partie introuvable", null, details);
+
+        QueryResponse wire = codec.serializeResponse(
+                GenericQueryResponseMessage.asResponseMessage(Rank.class, problem), type, "q");
+
+        assertThat(codec.deserializeResponse(wire, type).exceptionResult()).isInstanceOfSatisfying(
+                QueryExecutionException.class, received -> assertThat(received.getDetails()).contains(details));
+    }
+
+    @Test
+    void raw_update_keeps_the_provider_json() {
+        RawJsonResponseType type = new RawJsonResponseType(Rank.class);
+        SubscriptionQueryUpdateMessage<?> update =
+                GenericSubscriptionQueryUpdateMessage.asUpdateMessage(new Rank("u", 8));
+
+        SubscriptionQueryUpdateMessage<RawJson> back = codec.deserializeUpdate(codec.serializeUpdate(update), type);
+
+        assertThat(back.getPayload().json()).isEqualTo("{\"userId\":\"u\",\"rank\":8}");
     }
 
     @Test

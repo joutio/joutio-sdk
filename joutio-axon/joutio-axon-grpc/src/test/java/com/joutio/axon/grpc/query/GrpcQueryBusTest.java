@@ -105,6 +105,37 @@ class GrpcQueryBusTest {
     }
 
     @Test
+    void a_raw_query_returns_the_provider_json_as_is() throws Exception {
+        pod("game-1", 1, new ScoreHandler(7));
+        Pod bff = pod("bff-1", 9);
+        refreshAll();
+
+        QueryResponseMessage<RawJson> response = bff.bus.query(
+                new GenericQueryMessage<>(new GetScore("g"), new RawJsonResponseType(Score.class))).get();
+
+        assertThat(response.getPayload().json()).isEqualTo("{\"gameId\":\"g\",\"value\":7}");
+    }
+
+    @Test
+    void a_raw_subscription_returns_raw_initial_result_and_updates() {
+        Pod game1 = pod("game-1", 1, new ScoreHandler(7));
+        Pod bff = pod("bff-1", 9);
+        refreshAll();
+
+        SubscriptionQueryResult<QueryResponseMessage<RawJson>, SubscriptionQueryUpdateMessage<RawJson>> result =
+                bff.bus.subscriptionQuery(new GenericSubscriptionQueryMessage<>(new GetScore("g"),
+                        new RawJsonResponseType(Score.class), new RawJsonResponseType(Score.class)), 8);
+        List<String> updates = new CopyOnWriteArrayList<>();
+        result.updates().subscribe(update -> updates.add(update.getPayload().json()));
+
+        assertThat(result.initialResult().block(Duration.ofSeconds(2)).getPayload().json())
+                .isEqualTo("{\"gameId\":\"g\",\"value\":7}");
+        emit(game1, new Score("g", 10));
+
+        eventually(() -> assertThat(updates).containsExactly("{\"gameId\":\"g\",\"value\":10}"));
+    }
+
+    @Test
     void spreads_queries_over_the_capable_replicas() throws Exception {
         pod("game-1", 1, new ScoreHandler(1));
         pod("game-2", 2, new ScoreHandler(2));
