@@ -3,7 +3,10 @@ package com.joutio.axon.autoconfigure;
 import com.github.kagkarlsson.scheduler.Scheduler;
 import com.github.kagkarlsson.scheduler.boot.autoconfigure.DbSchedulerAutoConfiguration;
 import com.github.kagkarlsson.scheduler.task.Task;
+import com.joutio.axon.autoconfigure.metrics.DeadlineDelayRecorder;
+import com.joutio.axon.autoconfigure.metrics.TimedDeadlineManager;
 import com.joutio.axon.deadline.CombinedDeadlineManager;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.axonframework.common.AxonThreadFactory;
 import org.axonframework.common.transaction.TransactionManager;
 import org.axonframework.config.ConfigurationScopeAwareProvider;
@@ -57,18 +60,30 @@ public class AxonDistributedDeadlineAutoConfiguration {
             org.axonframework.config.Configuration configuration,
             TransactionManager transactionManager,
             ObjectProvider<PersistentDeadlineManagerHolder> persistentHolderProvider,
-            DeadlineProperties properties
+            DeadlineProperties properties,
+            ObjectProvider<MeterRegistry> meterRegistryProvider
     ) {
         DeadlineManager transientDeadlineManager = simpleDeadlineManager(configuration, transactionManager, properties);
 
-        PersistentDeadlineManagerHolder persistentHolder = persistentHolderProvider.getIfAvailable();
-        if (persistentHolder == null) {
-            logger.info("Deadline manager: SimpleDeadlineManager (in-memory) — db-scheduler unavailable");
-            return transientDeadlineManager;
+        MeterRegistry meterRegistry = meterRegistryProvider.getIfAvailable();
+        DeadlineDelayRecorder recorder = meterRegistry == null ? null : new DeadlineDelayRecorder(meterRegistry);
+        if (recorder != null) {
+            transientDeadlineManager.registerHandlerInterceptor(recorder);
         }
 
-        logger.info("Deadline manager: CombinedDeadlineManager (transient in-memory + db-scheduler persistent)");
-        return new CombinedDeadlineManager(transientDeadlineManager, persistentHolder.manager());
+        PersistentDeadlineManagerHolder persistentHolder = persistentHolderProvider.getIfAvailable();
+        DeadlineManager manager;
+        if (persistentHolder == null) {
+            logger.info("Deadline manager: SimpleDeadlineManager (in-memory) — db-scheduler unavailable");
+            manager = transientDeadlineManager;
+        } else {
+            logger.info("Deadline manager: CombinedDeadlineManager (transient in-memory + db-scheduler persistent)");
+            if (recorder != null) {
+                persistentHolder.manager().registerHandlerInterceptor(recorder);
+            }
+            manager = new CombinedDeadlineManager(transientDeadlineManager, persistentHolder.manager());
+        }
+        return recorder == null ? manager : new TimedDeadlineManager(manager, recorder);
     }
 
     /**

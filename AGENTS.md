@@ -18,7 +18,7 @@ Package racine `com.joutio`. Une release publie tous les modules à la même ver
 | `joutio-microservice-autoconfigure` | auto-configurations Spring |
 | `joutio-microservice-starter` | point d'entrée des `*-infrastructure` (autoconfigure + `joutio-axon-starter`) |
 | `joutio-axon-{starter,autoconfigure,deadline}` | Axon distribué : bus de commandes (axon-springcloud), transport Kafka, deadlines |
-| `joutio-axon-grpc` | bus gRPC entre pods ([axon](../../docs/backend/axon.md#bus-grpc-entre-pods)) : serveur du pod, canaux vers les pairs, membership (`joutio.membership.MembershipService`, proto dans `src/main/protobuf`), sécurité M2M, bus de requêtes (`GrpcDistributedQueryBus` côté dispatcher, `QueryGrpcService` côté fournisseur, `QueryCodec` et codec `EventEnvelopeModule`). Les commandes passent encore par axon-springcloud |
+| `joutio-axon-grpc` | bus gRPC entre pods ([axon](../../docs/backend/axon.md#bus-grpc-entre-pods)) : serveur du pod, canaux vers les pairs, membership (`joutio.membership.MembershipService`, proto dans `src/main/protobuf`), sécurité M2M, bus de requêtes (`GrpcDistributedQueryBus` côté dispatcher, `QueryGrpcService` côté fournisseur, `QueryCodec` et codec `EventEnvelopeModule`), réponse brute `RawJsonResponseType` / `RawJson` pour le relais sans désérialisation du BFF. Les commandes passent encore par axon-springcloud |
 | `joutio-axon-test` | `JoutioAxonMatchers` pour `AggregateTestFixture`, `JoutioArchitectureRules` (règles ArchUnit de l'ADR 0004) |
 
 Les services déclarent `joutio-microservice-core` (domain) et `joutio-microservice-starter`
@@ -66,7 +66,8 @@ Les services déclarent `joutio-microservice-core` (domain) et `joutio-microserv
 | `InstanceScopedProcessingGroupsAutoConfiguration` | `joutio.axon.instance-scoped-groups` | subscribing processors sur une source Kafka partagée par pod : un consumer, group `<application>.<HOSTNAME>`, fin du topic, aucun offset commité, aucun token |
 | `SegmentedProcessingGroupsAutoConfiguration` + `SegmentRebalancer` | `joutio.axon.processors.<groupe>.segments`, `joutio.axon.rebalance-interval` (30 s) | groupe global segmenté, un thread par segment ; répartition des segments entre répliques découvertes ; métriques `joutio.axon.rebalancer.*` |
 | `AxonConsole*AutoConfiguration` | `joutio.axon.console.*`, `joutio.axon.dlq.*` | DLQ et nombre d'essais, état des processors, lag, claims, API interne, agent vers `joutio-console` |
-| `AxonDistributedDeadlineAutoConfiguration` | `joutio.axon.deadline.threads` (4) | deadlines < 5 min en mémoire sur un pool de threads (Axon n'en prend qu'un), au-delà db-scheduler (`CombinedDeadlineManager`) |
+| `AxonDistributedDeadlineAutoConfiguration` | `joutio.axon.deadline.threads` (4) | deadlines < 5 min en mémoire sur un pool de threads (Axon n'en prend qu'un), au-delà db-scheduler (`CombinedDeadlineManager`) ; timer `joutio.axon.deadline.delay{deadline}` (retard réel − prévu) |
+| `AxonCommandTransportMetricsAutoConfiguration` | — | décore le `distributedCommandBus` : timer `joutio.axon.command.transport{command,result}` (aller-retour d'un envoi de commande, transport HTTP et traitement du pair compris) |
 | `AxonEventStoreErasureService` | — | effacement RGPD dans l'event store (payloads `bytea`, testé sur le vrai schéma) |
 | `ByteaPostgreSQLDialect` | `spring.jpa.properties.hibernate.dialect` (défaut du SDK) | `@Lob byte[]` des entités Axon en `bytea` (schéma `V0`), pas en large objects |
 

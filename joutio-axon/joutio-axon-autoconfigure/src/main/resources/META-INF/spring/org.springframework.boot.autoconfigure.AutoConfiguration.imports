@@ -17,3 +17,4 @@ com.joutio.axon.autoconfigure.CommandGatewayRetryAutoConfiguration
 com.joutio.axon.autoconfigure.CapabilityDiscoveryAutoConfiguration
 com.joutio.axon.autoconfigure.AxonGrpcAutoConfiguration
 com.joutio.axon.autoconfigure.NotifiedEventStoreAutoConfiguration
+com.joutio.axon.autoconfigure.AxonCommandTransportMetricsAutoConfiguration
