@@ -1,3 +1,10 @@
+## [0.6.0](https://github.com/joutio/joutio-sdk/compare/v0.5.2...v0.6.0) (2026-12-14)
+
+### Features
+
+* **axon:** report deadline delay and command transport time ([a0a7732](https://github.com/joutio/joutio-sdk/commit/a0a773256ce35366292ca8133215bad48e6494ca))
+* **grpc:** relay raw JSON query responses ([e6525ab](https://github.com/joutio/joutio-sdk/commit/e6525abc7270f3cfd99c6f82fe100b0458158e4e))
+
 ## [0.5.2](https://github.com/joutio/joutio-sdk/compare/v0.5.1...v0.5.2) (2026-12-10)
 
 ### Bug Fixes
