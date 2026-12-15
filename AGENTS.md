@@ -162,6 +162,10 @@ Release par `lib-release.yml`. Une évolution du SDK suit la chaîne :
 - **Abonnement sur toutes les répliques** : un `subscriptionQuery` ouvre un flux vers chaque réplique capable et sur
   le segment local si le pod l'est. Un handler d'abonnement coûte donc une registration par réplique et par abonné ;
   l'émetteur garde 1 024 updates par abonné en attente de permis, au-delà l'abonnement échoue.
+- **Abonnement distribué** : `DistributedSubscription` ne signale jamais son abonné (fin, échec) en tenant son propre
+  verrou. L'abonné réagit (annule, rouvre) depuis d'autres threads, dont celui de la membership qui réconcilie les
+  abonnements : un signal sous verrou a figé la topologie du BFF sur des pods disparus (incident du 2026-12-15,
+  `DistributedSubscriptionTest`).
 - **Reactor** : `joutio-axon-grpc` apporte `reactor-core` (optionnel dans `axon-messaging`), indispensable à
   `streamingQuery` et `subscriptionQuery`.
 - Le fournisseur d'une requête l'exécute sur le bean `localSegment` (le `SimpleQueryBus` d'Axon) : les intercepteurs

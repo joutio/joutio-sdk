@@ -102,31 +102,28 @@ final class DistributedSubscription<U> {
     /** Ouvre un flux vers chaque fournisseur de la topologie de départ. */
     void open(Topology topology) {
         List<CompletableFuture<Void>> acknowledgements = new ArrayList<>();
+        boolean noProvider;
         synchronized (this) {
             for (Source source : missingSources(topology)) {
                 sources.put(source.key(), source);
                 acknowledgements.add(source.acknowledged());
             }
-            if (sources.isEmpty()) {
-                fail(new NoHandlerForQueryException(
-                        "No handler for subscription query [" + query.getQueryName() + "]"));
-                return;
-            }
+            noProvider = sources.isEmpty();
+        }
+        if (noProvider) {
+            fail(new NoHandlerForQueryException(
+                    "No handler for subscription query [" + query.getQueryName() + "]"));
+            return;
         }
         sourcesSnapshot().forEach(Source::start);
         CompletableFuture.allOf(acknowledgements.stream()
                         .map(acknowledged -> acknowledged.exceptionally(failure -> null))
                         .toArray(CompletableFuture[]::new))
                 .whenComplete((ignored, failure) -> {
-                    synchronized (this) {
-                        if (finished) {
-                            return;
-                        }
-                        if (sources.isEmpty()) {
-                            fail(allLost());
-                        } else {
-                            opened.complete(null);
-                        }
+                    if (allProvidersLost()) {
+                        fail(allLost());
+                    } else {
+                        opened.complete(null);
                     }
                 });
     }
@@ -160,10 +157,8 @@ final class DistributedSubscription<U> {
                     source.key());
             source.start();
         });
-        synchronized (this) {
-            if (!finished && sources.isEmpty()) {
-                fail(allLost());
-            }
+        if (allProvidersLost()) {
+            fail(allLost());
         }
     }
 
@@ -216,11 +211,18 @@ final class DistributedSubscription<U> {
                     source.key(), cause.getMessage());
         }
         source.close();
-        synchronized (this) {
-            if (!finished && sources.isEmpty() && opened.isDone()) {
-                fail(allLost());
-            }
+        if (opened.isDone() && allProvidersLost()) {
+            fail(allLost());
         }
+    }
+
+    /**
+     * Vrai si l'abonnement court encore sans aucun fournisseur. Lu sous le verrou, mais l'échec qui en découle part
+     * hors du verrou : {@link #finish} signale l'abonné, dont la réaction (annuler, rouvrir) reprend ce verrou ou
+     * celui du flux depuis un autre thread.
+     */
+    private synchronized boolean allProvidersLost() {
+        return !finished && sources.isEmpty();
     }
 
     private void completedBy(Source source) {
@@ -228,6 +230,7 @@ final class DistributedSubscription<U> {
         finish(() -> sink.tryEmitComplete());
     }
 
+    /** Termine l'abonnement en erreur ; jamais appelée sous le verrou de l'abonnement. */
     private void fail(Throwable failure) {
         opened.completeExceptionally(failure);
         finish(() -> sink.tryEmitError(failure));
