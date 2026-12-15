@@ -1,3 +1,17 @@
+## [0.8.0](https://github.com/joutio/joutio-sdk/compare/v0.7.0...v0.8.0) (2026-12-15)
+
+### ⚠ BREAKING CHANGES
+
+* **grpc:** axon-springcloud, the HTTP command bus (/command-capabilities),
+axon.distributed.* defaults, TimedCommandBus (joutio.axon.command.transport),
+the RestTemplate @Primary and RawJson/RawJsonResponseType are removed. All
+services must be deployed together: an older pod cannot exchange commands with
+an upgraded one.
+
+### Features
+
+* **grpc:** route commands over the gRPC bus and drop axon-springcloud ([4e2706a](https://github.com/joutio/joutio-sdk/commit/4e2706a22af5aef6738466ced979ff083c32ee86)), closes [BusSerializer#payloadJson](https://github.com/joutio/BusSerializer/issues/payloadJson) [Message#serializePayload](https://github.com/joutio/Message/issues/serializePayload)
+
 ## [0.7.0](https://github.com/joutio/joutio-sdk/compare/v0.6.0...v0.7.0) (2026-12-15)
 
 ### ⚠ BREAKING CHANGES
