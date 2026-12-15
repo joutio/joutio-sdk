@@ -1,9 +1,9 @@
 package com.joutio.axon.grpc.query;
 
-import com.fasterxml.jackson.databind.json.JsonMapper;
-import com.fasterxml.jackson.datatype.jdk8.Jdk8Module;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.google.protobuf.ByteString;
+import com.joutio.axon.grpc.BusSerializer;
 import com.joutio.axon.grpc.GrpcEndpoint;
+import com.joutio.axon.grpc.GrpcTestCluster;
 import com.joutio.axon.grpc.LocalMember;
 import com.joutio.microservice.core.domain.model.event.EventEnvelope;
 import com.joutio.microservice.core.infrastructure.axon.QueryResponseTypes;
@@ -19,7 +19,6 @@ import org.axonframework.queryhandling.QueryExecutionException;
 import org.axonframework.queryhandling.QueryMessage;
 import org.axonframework.queryhandling.QueryResponseMessage;
 import org.axonframework.serialization.SerializationException;
-import org.axonframework.serialization.json.JacksonSerializer;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -48,14 +47,10 @@ class QueryCodecTest {
 
     private final QueryCodec codec = codec();
 
+    private static final BusSerializer BUS = new BusSerializer(GrpcTestCluster.serializer());
+
     static QueryCodec codec() {
-        return new QueryCodec(JacksonSerializer.builder()
-                .objectMapper(JsonMapper.builder()
-                        .addModule(new Jdk8Module())
-                        .addModule(new JavaTimeModule())
-                        .addModule(new EventEnvelopeModule())
-                        .build())
-                .build(), new LocalMember("game-1", "joutio-game", new GrpcEndpoint("10.0.0.1", 8124)));
+        return new QueryCodec(BUS.serializer(), new LocalMember("game-1", "joutio-game", new GrpcEndpoint("10.0.0.1", 8124)));
     }
 
     @Test
@@ -143,60 +138,47 @@ class QueryCodecTest {
         });
     }
 
+    /** Le JSON reçu est relayé octet pour octet : un espace réécrit par une désérialisation aurait disparu. */
     @Test
-    void raw_response_keeps_the_provider_json_without_binding_it() {
-        RawJsonResponseType type = new RawJsonResponseType(Rank.class);
-        QueryResponseMessage<?> response = new GenericQueryResponseMessage<>(RawJson.class, new RawJson(new Rank("u", 7)));
+    void received_payload_is_relayed_as_received_without_binding_it() {
+        ResponseType<Rank> type = ResponseTypes.instanceOf(Rank.class);
+        QueryResponse sent = codec.serializeResponse(new GenericQueryResponseMessage<>(new Rank("u", 7)), type, "q");
+        QueryResponse wire = sent.toBuilder()
+                .setPayload(sent.getPayload().toBuilder().setData(ByteString.copyFromUtf8("{\"userId\": \"u\", \"rank\": 7}")))
+                .build();
 
-        QueryResponse wire = codec.serializeResponse(response, type, "q");
-        QueryResponseMessage<RawJson> back = codec.deserializeResponse(wire, type);
+        QueryResponseMessage<Rank> back = codec.deserializeResponse(wire, type);
 
-        assertThat(back.getPayload().json()).isEqualTo("{\"userId\":\"u\",\"rank\":7}");
+        assertThat(BUS.payloadJson(back)).isEqualTo("{\"userId\": \"u\", \"rank\": 7}");
+        assertThat(back.getPayload()).isEqualTo(new Rank("u", 7));
     }
 
     @Test
-    void raw_response_type_survives_the_request_wire() {
-        QueryMessage<GetRank, RawJson> query = new GenericQueryMessage<>(new GetRank("u"),
-                new RawJsonResponseType(Rank.class));
+    void absent_response_has_no_json() {
+        ResponseType<Rank> type = ResponseTypes.instanceOf(Rank.class);
+        QueryResponse wire = codec.serializeResponse(new GenericQueryResponseMessage<>(Rank.class, (Rank) null), type,
+                "q");
 
-        QueryMessage<GetRank, RawJson> received = codec.deserializeRequest(codec.serializeRequest(query, 1, 1000, 0));
+        QueryResponseMessage<Rank> back = codec.deserializeResponse(wire, type);
 
-        assertThat(received.getResponseType()).isInstanceOf(RawJsonResponseType.class);
-        assertThat(((RawJsonResponseType) received.getResponseType()).contractType()).isEqualTo(Rank.class);
+        assertThat(BUS.payloadJson(back)).isNull();
+        assertThat(back.getPayload()).isNull();
     }
 
     @Test
-    void raw_absent_response_stays_absent() {
-        RawJsonResponseType type = new RawJsonResponseType(Rank.class);
-        QueryResponseMessage<?> response = new GenericQueryResponseMessage<>(RawJson.class, (RawJson) null);
+    void received_update_is_relayed_as_received() {
+        SubscriptionQueryUpdateMessage<?> update = GenericSubscriptionQueryUpdateMessage.asUpdateMessage(new Rank("u", 8));
 
-        QueryResponse wire = codec.serializeResponse(response, type, "q");
+        SubscriptionQueryUpdateMessage<Rank> back = codec.deserializeUpdate(codec.serializeUpdate(update));
 
-        assertThat(codec.deserializeResponse(wire, type).getPayload()).isNull();
+        assertThat(BUS.payloadJson(back)).isEqualTo("{\"userId\":\"u\",\"rank\":8}");
+        assertThat(back.getPayload()).isEqualTo(new Rank("u", 8));
     }
 
     @Test
-    void raw_business_problem_survives_the_wire() {
-        RawJsonResponseType type = new RawJsonResponseType(Rank.class);
-        Map<String, Object> details = Map.of("type", "game/not-found");
-        QueryExecutionException problem = new QueryExecutionException("Partie introuvable", null, details);
-
-        QueryResponse wire = codec.serializeResponse(
-                GenericQueryResponseMessage.asResponseMessage(Rank.class, problem), type, "q");
-
-        assertThat(codec.deserializeResponse(wire, type).exceptionResult()).isInstanceOfSatisfying(
-                QueryExecutionException.class, received -> assertThat(received.getDetails()).contains(details));
-    }
-
-    @Test
-    void raw_update_keeps_the_provider_json() {
-        RawJsonResponseType type = new RawJsonResponseType(Rank.class);
-        SubscriptionQueryUpdateMessage<?> update =
-                GenericSubscriptionQueryUpdateMessage.asUpdateMessage(new Rank("u", 8));
-
-        SubscriptionQueryUpdateMessage<RawJson> back = codec.deserializeUpdate(codec.serializeUpdate(update), type);
-
-        assertThat(back.getPayload().json()).isEqualTo("{\"userId\":\"u\",\"rank\":8}");
+    void local_payload_is_serialized_once() {
+        assertThat(BUS.payloadJson(new GenericQueryResponseMessage<>(new Rank("u", 9))))
+                .isEqualTo("{\"userId\":\"u\",\"rank\":9}");
     }
 
     @Test

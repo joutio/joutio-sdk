@@ -1,22 +1,15 @@
 package com.joutio.axon.grpc.query;
 
-import com.joutio.axon.grpc.GrpcEndpoint;
-import com.joutio.axon.grpc.LocalMember;
-import com.joutio.axon.grpc.PeerChannels;
-import com.joutio.axon.grpc.membership.LocalCapabilities;
-import com.joutio.axon.grpc.membership.Membership;
-import com.joutio.axon.grpc.membership.MembershipGrpcService;
+import com.joutio.axon.grpc.GrpcTestCluster;
+import com.joutio.axon.grpc.GrpcTestCluster.TestPod;
 import io.axoniq.axonserver.grpc.query.QueryServiceGrpc;
 import io.axoniq.axonserver.grpc.query.SubscriptionQuery;
 import io.axoniq.axonserver.grpc.query.SubscriptionQueryRequest;
 import io.axoniq.axonserver.grpc.query.SubscriptionQueryResponse;
 import io.grpc.ManagedChannel;
-import io.grpc.Server;
 import io.grpc.inprocess.InProcessChannelBuilder;
-import io.grpc.inprocess.InProcessServerBuilder;
 import io.grpc.stub.StreamObserver;
 import org.axonframework.messaging.responsetypes.ResponseTypes;
-import org.axonframework.queryhandling.DefaultQueryBusSpanFactory;
 import org.axonframework.queryhandling.GenericQueryMessage;
 import org.axonframework.queryhandling.GenericStreamingQueryMessage;
 import org.axonframework.queryhandling.GenericSubscriptionQueryMessage;
@@ -24,37 +17,28 @@ import org.axonframework.queryhandling.NoHandlerForQueryException;
 import org.axonframework.queryhandling.QueryExecutionException;
 import org.axonframework.queryhandling.QueryHandler;
 import org.axonframework.queryhandling.QueryResponseMessage;
-import org.axonframework.queryhandling.SimpleQueryBus;
 import org.axonframework.queryhandling.SubscriptionQueryResult;
 import org.axonframework.queryhandling.SubscriptionQueryUpdateMessage;
 import org.axonframework.queryhandling.annotation.AnnotationQueryHandlerAdapter;
-import org.axonframework.tracing.NoOpSpanFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.reactivestreams.Subscription;
-import org.springframework.cloud.client.DefaultServiceInstance;
-import org.springframework.cloud.client.ServiceInstance;
-import org.springframework.cloud.client.discovery.DiscoveryClient;
 import reactor.core.publisher.BaseSubscriber;
 import reactor.core.publisher.Flux;
 
-import java.io.IOException;
-import java.time.Clock;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.Collectors;
 
+import static com.joutio.axon.grpc.GrpcTestCluster.eventually;
+import static com.joutio.axon.grpc.GrpcTestCluster.sleep;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -79,56 +63,51 @@ class GrpcQueryBusTest {
     record Slow() {
     }
 
-    private static final Duration TIMEOUT = Duration.ofMillis(500);
-
-    private final FakeDiscovery discovery = new FakeDiscovery();
-    private final List<Pod> pods = new ArrayList<>();
-    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    private final GrpcTestCluster cluster = new GrpcTestCluster(command -> command.getIdentifier());
     private final AtomicInteger produced = new AtomicInteger();
 
     @AfterEach
     void tearDown() {
-        pods.forEach(Pod::stop);
-        executor.shutdownNow();
+        cluster.close();
     }
 
     @Test
     void sends_a_query_to_a_capable_peer() throws Exception {
         pod("game-1", 1, new ScoreHandler(7));
-        Pod bff = pod("bff-1", 9);
+        TestPod bff = pod("bff-1", 9);
         refreshAll();
 
-        QueryResponseMessage<Score> response = bff.bus.query(
+        QueryResponseMessage<Score> response = bff.queryBus().query(
                 new GenericQueryMessage<>(new GetScore("g"), ResponseTypes.instanceOf(Score.class))).get();
 
         assertThat(response.getPayload()).isEqualTo(new Score("g", 7));
     }
 
     @Test
-    void a_raw_query_returns_the_provider_json_as_is() throws Exception {
+    void the_dispatcher_reads_the_provider_json_without_binding_it() throws Exception {
         pod("game-1", 1, new ScoreHandler(7));
-        Pod bff = pod("bff-1", 9);
+        TestPod bff = pod("bff-1", 9);
         refreshAll();
 
-        QueryResponseMessage<RawJson> response = bff.bus.query(
-                new GenericQueryMessage<>(new GetScore("g"), new RawJsonResponseType(Score.class))).get();
+        QueryResponseMessage<Score> response = bff.queryBus().query(
+                new GenericQueryMessage<>(new GetScore("g"), ResponseTypes.instanceOf(Score.class))).get();
 
-        assertThat(response.getPayload().json()).isEqualTo("{\"gameId\":\"g\",\"value\":7}");
+        assertThat(bff.busSerializer().payloadJson(response)).isEqualTo("{\"gameId\":\"g\",\"value\":7}");
     }
 
     @Test
-    void a_raw_subscription_returns_raw_initial_result_and_updates() {
-        Pod game1 = pod("game-1", 1, new ScoreHandler(7));
-        Pod bff = pod("bff-1", 9);
+    void a_subscriber_reads_the_initial_result_and_updates_as_json() {
+        TestPod game1 = pod("game-1", 1, new ScoreHandler(7));
+        TestPod bff = pod("bff-1", 9);
         refreshAll();
 
-        SubscriptionQueryResult<QueryResponseMessage<RawJson>, SubscriptionQueryUpdateMessage<RawJson>> result =
-                bff.bus.subscriptionQuery(new GenericSubscriptionQueryMessage<>(new GetScore("g"),
-                        new RawJsonResponseType(Score.class), new RawJsonResponseType(Score.class)), 8);
+        SubscriptionQueryResult<QueryResponseMessage<Score>, SubscriptionQueryUpdateMessage<Score>> result =
+                bff.queryBus().subscriptionQuery(new GenericSubscriptionQueryMessage<>(new GetScore("g"),
+                        ResponseTypes.instanceOf(Score.class), ResponseTypes.instanceOf(Score.class)), 8);
         List<String> updates = new CopyOnWriteArrayList<>();
-        result.updates().subscribe(update -> updates.add(update.getPayload().json()));
+        result.updates().subscribe(update -> updates.add(bff.busSerializer().payloadJson(update)));
 
-        assertThat(result.initialResult().block(Duration.ofSeconds(2)).getPayload().json())
+        assertThat(bff.busSerializer().payloadJson(result.initialResult().block(Duration.ofSeconds(2))))
                 .isEqualTo("{\"gameId\":\"g\",\"value\":7}");
         emit(game1, new Score("g", 10));
 
@@ -139,12 +118,12 @@ class GrpcQueryBusTest {
     void spreads_queries_over_the_capable_replicas() throws Exception {
         pod("game-1", 1, new ScoreHandler(1));
         pod("game-2", 2, new ScoreHandler(2));
-        Pod bff = pod("bff-1", 9);
+        TestPod bff = pod("bff-1", 9);
         refreshAll();
 
-        Set<Integer> answeredBy = new java.util.HashSet<>();
+        Set<Integer> answeredBy = new HashSet<>();
         for (int i = 0; i < 4; i++) {
-            answeredBy.add(bff.bus.query(new GenericQueryMessage<>(new GetScore("g"),
+            answeredBy.add(bff.queryBus().query(new GenericQueryMessage<>(new GetScore("g"),
                     ResponseTypes.instanceOf(Score.class))).get().getPayload().value());
         }
 
@@ -152,12 +131,47 @@ class GrpcQueryBusTest {
     }
 
     @Test
-    void business_problem_reaches_the_dispatcher_intact() throws Exception {
-        pod("game-1", 1, new ScoreHandler(7));
-        Pod bff = pod("bff-1", 9);
+    void falls_back_to_another_replica_when_the_chosen_one_is_unreachable() throws Exception {
+        TestPod game1 = pod("game-1", 1, new ScoreHandler(1));
+        pod("game-2", 2, new ScoreHandler(2));
+        TestPod bff = pod("bff-1", 9);
         refreshAll();
 
-        QueryResponseMessage<Score> response = bff.bus.query(
+        game1.server().shutdownNow();
+
+        for (int i = 0; i < 4; i++) {
+            assertThat(bff.queryBus().query(new GenericQueryMessage<>(new GetScore("g"),
+                    ResponseTypes.instanceOf(Score.class))).get().getPayload().value()).isEqualTo(2);
+        }
+    }
+
+    @Test
+    void prefers_reachable_replicas_to_one_kept_on_its_last_known_capabilities() throws Exception {
+        TestPod game1 = pod("game-1", 1, new ScoreHandler(1));
+        pod("game-2", 2, new ScoreHandler(2));
+        TestPod bff = pod("bff-1", 9);
+        refreshAll();
+
+        game1.queryService().leave();
+        game1.server().shutdownNow();
+        bff.membership().refresh();
+
+        assertThat(bff.membership().topology().queryHandlers(GetScore.class.getName())).hasSize(2);
+        assertThat(bff.membership().topology().reachableQueryHandlers(GetScore.class.getName()))
+                .extracting(member -> member.clientId()).containsExactly("game-2");
+        for (int i = 0; i < 4; i++) {
+            assertThat(bff.queryBus().query(new GenericQueryMessage<>(new GetScore("g"),
+                    ResponseTypes.instanceOf(Score.class))).get().getPayload().value()).isEqualTo(2);
+        }
+    }
+
+    @Test
+    void business_problem_reaches_the_dispatcher_intact() throws Exception {
+        pod("game-1", 1, new ScoreHandler(7));
+        TestPod bff = pod("bff-1", 9);
+        refreshAll();
+
+        QueryResponseMessage<Score> response = bff.queryBus().query(
                 new GenericQueryMessage<>(new Fail("closed"), ResponseTypes.instanceOf(Score.class))).get();
 
         assertThat(response.isExceptional()).isTrue();
@@ -167,10 +181,10 @@ class GrpcQueryBusTest {
 
     @Test
     void fails_without_any_capable_member() {
-        Pod bff = pod("bff-1", 9);
+        TestPod bff = pod("bff-1", 9);
         refreshAll();
 
-        assertThatThrownBy(() -> bff.bus.query(
+        assertThatThrownBy(() -> bff.queryBus().query(
                 new GenericQueryMessage<>(new GetScore("g"), ResponseTypes.instanceOf(Score.class))).get())
                 .hasCauseInstanceOf(NoHandlerForQueryException.class);
     }
@@ -178,11 +192,11 @@ class GrpcQueryBusTest {
     @Test
     void a_frozen_peer_fails_the_query_within_the_timeout() {
         pod("game-1", 1, new ScoreHandler(7));
-        Pod bff = pod("bff-1", 9);
+        TestPod bff = pod("bff-1", 9);
         refreshAll();
 
         long start = System.nanoTime();
-        assertThatThrownBy(() -> bff.bus.query(
+        assertThatThrownBy(() -> bff.queryBus().query(
                 new GenericQueryMessage<>(new Slow(), ResponseTypes.instanceOf(Score.class))).get())
                 .isInstanceOf(ExecutionException.class)
                 .cause().isInstanceOf(QueryExecutionException.class)
@@ -194,10 +208,10 @@ class GrpcQueryBusTest {
     void scatter_gather_asks_every_capable_peer() {
         pod("game-1", 1, new ScoreHandler(1));
         pod("game-2", 2, new ScoreHandler(2));
-        Pod bff = pod("bff-1", 9);
+        TestPod bff = pod("bff-1", 9);
         refreshAll();
 
-        List<Integer> values = bff.bus.scatterGather(
+        List<Integer> values = bff.queryBus().scatterGather(
                         new GenericQueryMessage<>(new GetScore("g"), ResponseTypes.instanceOf(Score.class)),
                         1, java.util.concurrent.TimeUnit.SECONDS)
                 .map(response -> response.getPayload().value())
@@ -209,13 +223,13 @@ class GrpcQueryBusTest {
     @Test
     void streaming_query_follows_the_demand_of_the_subscriber() throws Exception {
         pod("game-1", 1, new ScoreHandler(7));
-        Pod bff = pod("bff-1", 9);
+        TestPod bff = pod("bff-1", 9);
         refreshAll();
 
         List<Integer> received = new CopyOnWriteArrayList<>();
         AtomicReference<Subscription> subscription = new AtomicReference<>();
         AtomicReference<Boolean> completed = new AtomicReference<>(false);
-        Flux.from(bff.bus.streamingQuery(new GenericStreamingQueryMessage<>(new ListScores(50), Score.class)))
+        Flux.from(bff.queryBus().streamingQuery(new GenericStreamingQueryMessage<>(new ListScores(50), Score.class)))
                 .subscribe(new BaseSubscriber<QueryResponseMessage<Score>>() {
                     @Override
                     protected void hookOnSubscribe(Subscription s) {
@@ -246,9 +260,9 @@ class GrpcQueryBusTest {
 
     @Test
     void subscription_merges_the_updates_of_every_replica() {
-        Pod game1 = pod("game-1", 1, new ScoreHandler(1));
-        Pod game2 = pod("game-2", 2, new ScoreHandler(2));
-        Pod bff = pod("bff-1", 9);
+        TestPod game1 = pod("game-1", 1, new ScoreHandler(1));
+        TestPod game2 = pod("game-2", 2, new ScoreHandler(2));
+        TestPod bff = pod("bff-1", 9);
         refreshAll();
 
         SubscriptionQueryResult<QueryResponseMessage<Score>, SubscriptionQueryUpdateMessage<Score>> result =
@@ -265,16 +279,16 @@ class GrpcQueryBusTest {
     @Test
     void subscription_includes_a_replica_added_later() {
         pod("game-1", 1, new ScoreHandler(1));
-        Pod bff = pod("bff-1", 9);
+        TestPod bff = pod("bff-1", 9);
         refreshAll();
         SubscriptionQueryResult<QueryResponseMessage<Score>, SubscriptionQueryUpdateMessage<Score>> result =
                 subscribe(bff);
         List<Score> updates = collect(result);
         result.initialResult().block(Duration.ofSeconds(2));
 
-        Pod game2 = pod("game-2", 2, new ScoreHandler(2));
+        TestPod game2 = pod("game-2", 2, new ScoreHandler(2));
         refreshAll();
-        eventually(() -> assertThat(game2.local.queryUpdateEmitter().activeSubscriptions()).hasSize(1));
+        eventually(() -> assertThat(game2.localQueries().queryUpdateEmitter().activeSubscriptions()).hasSize(1));
         emit(game2, new Score("g", 20));
 
         eventually(() -> assertThat(updates).containsExactly(new Score("g", 20)));
@@ -282,30 +296,30 @@ class GrpcQueryBusTest {
 
     @Test
     void cancelling_closes_the_subscription_on_every_replica() {
-        Pod game1 = pod("game-1", 1, new ScoreHandler(1));
-        Pod game2 = pod("game-2", 2, new ScoreHandler(2));
-        Pod bff = pod("bff-1", 9);
+        TestPod game1 = pod("game-1", 1, new ScoreHandler(1));
+        TestPod game2 = pod("game-2", 2, new ScoreHandler(2));
+        TestPod bff = pod("bff-1", 9);
         refreshAll();
         SubscriptionQueryResult<QueryResponseMessage<Score>, SubscriptionQueryUpdateMessage<Score>> result =
                 subscribe(bff);
         result.initialResult().block(Duration.ofSeconds(2));
-        assertThat(game1.local.queryUpdateEmitter().activeSubscriptions()).hasSize(1);
-        assertThat(game2.local.queryUpdateEmitter().activeSubscriptions()).hasSize(1);
+        assertThat(game1.localQueries().queryUpdateEmitter().activeSubscriptions()).hasSize(1);
+        assertThat(game2.localQueries().queryUpdateEmitter().activeSubscriptions()).hasSize(1);
 
         result.cancel();
 
         eventually(() -> {
-            assertThat(game1.local.queryUpdateEmitter().activeSubscriptions()).isEmpty();
-            assertThat(game2.local.queryUpdateEmitter().activeSubscriptions()).isEmpty();
-            assertThat(bff.bus.activeSubscriptions()).isZero();
+            assertThat(game1.localQueries().queryUpdateEmitter().activeSubscriptions()).isEmpty();
+            assertThat(game2.localQueries().queryUpdateEmitter().activeSubscriptions()).isEmpty();
+            assertThat(bff.queryBus().activeSubscriptions()).isZero();
         });
     }
 
     @Test
     void losing_one_replica_keeps_the_subscription_and_losing_all_fails_it() {
-        Pod game1 = pod("game-1", 1, new ScoreHandler(1));
-        Pod game2 = pod("game-2", 2, new ScoreHandler(2));
-        Pod bff = pod("bff-1", 9);
+        TestPod game1 = pod("game-1", 1, new ScoreHandler(1));
+        TestPod game2 = pod("game-2", 2, new ScoreHandler(2));
+        TestPod bff = pod("bff-1", 9);
         refreshAll();
         SubscriptionQueryResult<QueryResponseMessage<Score>, SubscriptionQueryUpdateMessage<Score>> result =
                 subscribe(bff);
@@ -314,21 +328,21 @@ class GrpcQueryBusTest {
         result.updates().subscribe(update -> updates.add(update.getPayload()), failure::set);
         result.initialResult().block(Duration.ofSeconds(2));
 
-        game1.service.leave();
+        game1.queryService().leave();
         emit(game2, new Score("g", 20));
         eventually(() -> assertThat(updates).containsExactly(new Score("g", 20)));
         assertThat(failure.get()).isNull();
 
-        game2.service.leave();
+        game2.queryService().leave();
         eventually(() -> assertThat(failure.get()).isInstanceOf(QueryExecutionException.class));
     }
 
     @Test
     void provider_relays_updates_within_the_granted_permits() {
-        Pod game1 = pod("game-1", 1, new ScoreHandler(1));
+        TestPod game1 = pod("game-1", 1, new ScoreHandler(1));
         QueryCodec codec = QueryCodecTest.codec();
         List<SubscriptionQueryResponse> responses = new CopyOnWriteArrayList<>();
-        ManagedChannel channel = InProcessChannelBuilder.forName(game1.member.endpoint().toString()).build();
+        ManagedChannel channel = InProcessChannelBuilder.forName(game1.member().endpoint().toString()).build();
         try {
             StreamObserver<SubscriptionQueryRequest> requests = QueryServiceGrpc.newStub(channel)
                     .subscription(new StreamObserver<>() {
@@ -366,7 +380,7 @@ class GrpcQueryBusTest {
 
             requests.onNext(SubscriptionQueryRequest.newBuilder()
                     .setUnsubscribe(SubscriptionQuery.getDefaultInstance()).build());
-            eventually(() -> assertThat(game1.local.queryUpdateEmitter().activeSubscriptions()).isEmpty());
+            eventually(() -> assertThat(game1.localQueries().queryUpdateEmitter().activeSubscriptions()).isEmpty());
         } finally {
             channel.shutdownNow();
         }
@@ -379,8 +393,8 @@ class GrpcQueryBusTest {
     }
 
     private static SubscriptionQueryResult<QueryResponseMessage<Score>, SubscriptionQueryUpdateMessage<Score>> subscribe(
-            Pod dispatcher) {
-        return dispatcher.bus.subscriptionQuery(new GenericSubscriptionQueryMessage<>(new GetScore("g"),
+            TestPod dispatcher) {
+        return dispatcher.queryBus().subscriptionQuery(new GenericSubscriptionQueryMessage<>(new GetScore("g"),
                 ResponseTypes.instanceOf(Score.class), ResponseTypes.instanceOf(Score.class)), 8);
     }
 
@@ -391,101 +405,20 @@ class GrpcQueryBusTest {
         return updates;
     }
 
-    private static void emit(Pod pod, Score score) {
-        pod.local.queryUpdateEmitter().emit(GetScore.class, query -> query.gameId().equals(score.gameId()), score);
+    private static void emit(TestPod pod, Score score) {
+        pod.localQueries().queryUpdateEmitter().emit(GetScore.class, query -> query.gameId().equals(score.gameId()), score);
     }
 
     private void refreshAll() {
-        pods.forEach(pod -> pod.membership.refresh());
+        cluster.refreshAll();
     }
 
-    private Pod pod(String clientId, int address, Object... handlers) {
-        LocalMember member = new LocalMember(clientId, clientId.replaceAll("-\\d+$", ""),
-                new GrpcEndpoint("10.0.0." + address, 8124));
-        SimpleQueryBus local = SimpleQueryBus.builder().build();
-        QueryCodec codec = new QueryCodec(
-                org.axonframework.serialization.json.JacksonSerializer.builder()
-                        .objectMapper(com.fasterxml.jackson.databind.json.JsonMapper.builder()
-                                .addModule(new com.fasterxml.jackson.datatype.jdk8.Jdk8Module())
-                                .addModule(new EventEnvelopeModule())
-                                .build())
-                        .build(), member);
-        DefaultQueryBusSpanFactory spanFactory = DefaultQueryBusSpanFactory.builder()
-                .spanFactory(NoOpSpanFactory.INSTANCE).build();
-        QueryGrpcService service = new QueryGrpcService(local, codec, spanFactory);
-        AtomicReference<GrpcDistributedQueryBus> bus = new AtomicReference<>();
-        LocalCapabilities capabilities = new LocalCapabilities() {
-            @Override
-            public int loadFactor() {
-                return 100;
-            }
-
-            @Override
-            public Set<String> commandNames() {
-                return Set.of();
-            }
-
-            @Override
-            public Set<String> queryNames() {
-                return bus.get().localQueryNames();
-            }
-        };
-        PeerChannels channels = new PeerChannels(endpoint -> InProcessChannelBuilder.forName(endpoint.toString())
-                .executor(executor)
-                .build());
-        Membership membership = new Membership(member, capabilities, discovery, channels,
-                Duration.ofSeconds(10), Duration.ofSeconds(2), Duration.ofMinutes(2), Clock.systemUTC());
-        bus.set(new GrpcDistributedQueryBus(local, membership, channels, codec, spanFactory, TIMEOUT,
-                QueryBusMetrics.NONE));
+    private TestPod pod(String clientId, int address, Object... handlers) {
+        TestPod pod = cluster.pod(clientId, address);
         for (Object handler : handlers) {
-            new AnnotationQueryHandlerAdapter<>(handler).subscribe(bus.get());
+            new AnnotationQueryHandlerAdapter<>(handler).subscribe(pod.queryBus());
         }
-        try {
-            Server server = InProcessServerBuilder.forName(member.endpoint().toString())
-                    .executor(executor)
-                    .addService(new MembershipGrpcService(member, capabilities))
-                    .addService(service)
-                    .build()
-                    .start();
-            discovery.add(member.componentName(), member.endpoint());
-            Pod pod = new Pod(member, local, service, server, membership, bus.get());
-            pods.add(pod);
-            return pod;
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    private static void eventually(Runnable assertion) {
-        long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
-        while (true) {
-            try {
-                assertion.run();
-                return;
-            } catch (AssertionError e) {
-                if (System.nanoTime() > deadline) {
-                    throw e;
-                }
-                sleep(20);
-            }
-        }
-    }
-
-    private static void sleep(long millis) {
-        try {
-            Thread.sleep(millis);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-    }
-
-    private record Pod(LocalMember member, SimpleQueryBus local, QueryGrpcService service, Server server,
-                       Membership membership, GrpcDistributedQueryBus bus) {
-
-        void stop() {
-            server.shutdownNow();
-            membership.stop();
-        }
+        return pod;
     }
 
     public class ScoreHandler {
@@ -520,32 +453,6 @@ class GrpcQueryBusTest {
                         produced.incrementAndGet();
                         return new Score("g", i);
                     });
-        }
-    }
-
-    private static final class FakeDiscovery implements DiscoveryClient {
-
-        private final Map<GrpcEndpoint, ServiceInstance> instances = new LinkedHashMap<>();
-
-        synchronized void add(String service, GrpcEndpoint endpoint) {
-            instances.put(endpoint, new DefaultServiceInstance(endpoint.toString(), service, endpoint.host(), 8080,
-                    false, Map.of(GrpcEndpoint.PORT_METADATA, String.valueOf(endpoint.port()))));
-        }
-
-        @Override
-        public String description() {
-            return "fake";
-        }
-
-        @Override
-        public synchronized List<ServiceInstance> getInstances(String serviceId) {
-            return instances.values().stream().filter(instance -> instance.getServiceId().equals(serviceId)).toList();
-        }
-
-        @Override
-        public synchronized List<String> getServices() {
-            return instances.values().stream().map(ServiceInstance::getServiceId).distinct()
-                    .collect(Collectors.toList());
         }
     }
 }

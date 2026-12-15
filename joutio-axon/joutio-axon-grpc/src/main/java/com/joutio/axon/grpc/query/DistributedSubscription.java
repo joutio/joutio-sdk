@@ -423,8 +423,7 @@ final class DistributedSubscription<U> {
             switch (response.getResponseCase()) {
                 case RESPONSE_NOT_SET -> acknowledged().complete(null);
                 case UPDATE -> {
-                    SubscriptionQueryUpdateMessage<U> update = codec.deserializeUpdate(response.getUpdate(),
-                            query.getUpdateResponseType());
+                    SubscriptionQueryUpdateMessage<U> update = codec.deserializeUpdate(response.getUpdate());
                     if (update.isExceptional()) {
                         fail(update.exceptionResult());
                     } else {

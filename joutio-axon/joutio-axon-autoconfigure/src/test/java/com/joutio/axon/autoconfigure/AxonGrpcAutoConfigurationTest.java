@@ -13,12 +13,20 @@ import io.grpc.ManagedChannel;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
-import org.axonframework.commandhandling.distributed.commandfilter.CommandNameFilter;
+import org.axonframework.commandhandling.CommandBus;
+import org.axonframework.commandhandling.SimpleCommandBus;
+import org.axonframework.commandhandling.distributed.DistributedCommandBus;
+import org.axonframework.config.Configuration;
+import org.axonframework.monitoring.NoOpMessageMonitor;
 import org.axonframework.queryhandling.QueryBus;
 import org.axonframework.queryhandling.SimpleQueryBus;
 import org.axonframework.serialization.AnnotationRevisionResolver;
 import org.axonframework.serialization.RevisionResolver;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.support.AbstractBeanDefinition;
+import org.springframework.beans.factory.support.AutowireCandidateQualifier;
+import org.springframework.beans.factory.config.BeanDefinitionCustomizer;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.cloud.client.discovery.DiscoveryClient;
@@ -34,12 +42,14 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtException;
 
 import java.time.Instant;
-import java.util.Set;
 import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class AxonGrpcAutoConfigurationTest {
 
@@ -48,6 +58,10 @@ class AxonGrpcAutoConfigurationTest {
         case "player" -> jwt("user-42");
         default -> throw new JwtException("bad signature");
     };
+
+    /** Les segments locaux d'Axon portent le qualificatif {@code localSegment}, pas ce nom de bean. */
+    private static final BeanDefinitionCustomizer LOCAL_SEGMENT = definition -> ((AbstractBeanDefinition) definition)
+            .addQualifier(new AutowireCandidateQualifier(Qualifier.class, "localSegment"));
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(AxonGrpcAutoConfiguration.class))
@@ -61,7 +75,9 @@ class AxonGrpcAutoConfigurationTest {
                             .tokenUri("http://localhost/oauth2/token")
                             .build()))
             .withBean(OAuth2AuthorizedClientManager.class, () -> mock(OAuth2AuthorizedClientManager.class))
-            .withBean("localSegment", QueryBus.class, () -> SimpleQueryBus.builder().build())
+            .withBean("queryBus", QueryBus.class, () -> SimpleQueryBus.builder().build(), LOCAL_SEGMENT)
+            .withBean("commandBus", CommandBus.class, () -> SimpleCommandBus.builder().build(), LOCAL_SEGMENT)
+            .withBean(Configuration.class, AxonGrpcAutoConfigurationTest::axonConfiguration)
             .withBean(AxonObjectMapperAutoConfiguration.AXON_OBJECT_MAPPER, ObjectMapper.class, ObjectMapper::new)
             .withBean(RevisionResolver.class, AnnotationRevisionResolver::new);
 
@@ -86,16 +102,15 @@ class AxonGrpcAutoConfigurationTest {
 
     @Test
     void serves_the_local_capabilities_to_an_m2m_caller_only() {
-        runner.withPropertyValues("joutio.axon.grpc.port=0")
-                .withBean(LocalCommandCapabilities.class, () -> {
-                    LocalCommandCapabilities commands = new LocalCommandCapabilities();
-                    commands.update(100, new CommandNameFilter(Set.of("StartGameCommand", "AnswerQuestionCommand")));
-                    return commands;
-                })
+        runner.withPropertyValues("joutio.axon.grpc.port=0", "joutio.axon.grpc.load-factor=150")
                 .run(context -> {
                     GrpcDistributedQueryBus queryBus = context.getBean(GrpcDistributedQueryBus.class);
                     queryBus.subscribe("GetGameQuery", String.class, message -> "game");
                     assertThat(context.getBean(QueryBus.class)).isSameAs(queryBus);
+                    DistributedCommandBus commandBus = context.getBean(DistributedCommandBus.class);
+                    commandBus.subscribe("StartGameCommand", message -> null);
+                    commandBus.subscribe("AnswerQuestionCommand", message -> null);
+                    assertThat(context.getBean(CommandBus.class)).isSameAs(commandBus);
                     int port = context.getBean(GrpcServer.class).port();
                     withChannel(port, "m2m", channel -> {
                         MemberCapabilities capabilities = MembershipServiceGrpc.newBlockingStub(channel)
@@ -103,7 +118,7 @@ class AxonGrpcAutoConfigurationTest {
                         assertThat(capabilities.getComponentName()).isEqualTo("joutio-game");
                         assertThat(capabilities.getCommandsList())
                                 .extracting(command -> command.getCommand() + "/" + command.getLoadFactor())
-                                .containsExactly("AnswerQuestionCommand/100", "StartGameCommand/100");
+                                .containsExactly("AnswerQuestionCommand/150", "StartGameCommand/150");
                         assertThat(capabilities.getQueriesList()).extracting(query -> query.getQuery())
                                 .containsExactly("GetGameQuery");
                     });
@@ -127,6 +142,12 @@ class AxonGrpcAutoConfigurationTest {
         } finally {
             channel.shutdownNow();
         }
+    }
+
+    private static Configuration axonConfiguration() {
+        Configuration configuration = mock(Configuration.class);
+        when(configuration.messageMonitor(any(), anyString())).thenAnswer(invocation -> NoOpMessageMonitor.INSTANCE);
+        return configuration;
     }
 
     private static Jwt jwt(String subject) {

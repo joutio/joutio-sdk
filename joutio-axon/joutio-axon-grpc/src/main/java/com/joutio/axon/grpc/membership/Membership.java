@@ -45,9 +45,19 @@ import java.util.stream.Collectors;
  * pair qui n'est plus découvert, ou qui annonce son départ, est retiré aussitôt.</p>
  *
  * <p>Le pod local figure dans la topologie quand la découverte l'annonce, comme ses pairs le voient ;
- * ses capacités sont lues en mémoire.</p>
+ * ses capacités sont lues en mémoire et republiées dès qu'elles changent ({@link LocalCapabilities#onChange}).</p>
+ *
+ * <p>Cycle de vie : la membership démarre avant la configuration Axon ({@link #PHASE}), par une première lecture
+ * synchrone. Les handlers abonnés ensuite par Axon apparaissent aussitôt dans le membre local, et un processor qui
+ * démarre trouve déjà ses pairs. Elle s'arrête après Axon.</p>
  */
 public class Membership implements SmartLifecycle {
+
+    /**
+     * Phase Spring de la membership : avant {@code SpringAxonConfiguration} ({@code DEFAULT_PHASE - 3072}), qui
+     * abonne les handlers et démarre les processors.
+     */
+    public static final int PHASE = SmartLifecycle.DEFAULT_PHASE - 4096;
 
     private static final Logger logger = LoggerFactory.getLogger(Membership.class);
 
@@ -81,6 +91,7 @@ public class Membership implements SmartLifecycle {
         this.callTimeout = callTimeout;
         this.retention = retention;
         this.clock = clock;
+        localCapabilities.onChange(this::localCapabilitiesChanged);
     }
 
     public Topology topology() {
@@ -128,6 +139,19 @@ public class Membership implements SmartLifecycle {
         publish(new Topology(members));
     }
 
+    /** Republie le membre local avec ses capacités du moment, sans relire les pairs. */
+    private synchronized void localCapabilitiesChanged() {
+        Topology current = topology;
+        if (current.members().stream().noneMatch(Member::local)) {
+            return;
+        }
+        Instant now = clock.instant();
+        List<Member> members = current.members().stream()
+                .map(member -> member.local() ? localSelf(now) : member)
+                .toList();
+        publish(new Topology(members));
+    }
+
     private Set<GrpcEndpoint> discover() {
         Set<GrpcEndpoint> endpoints = new LinkedHashSet<>();
         for (String service : discoveryClient.getServices()) {
@@ -166,7 +190,7 @@ public class Membership implements SmartLifecycle {
     }
 
     private Member localSelf(Instant now) {
-        return new Member(localMember.endpoint(), localMember.clientId(), localMember.componentName(), true,
+        return new Member(localMember.endpoint(), localMember.clientId(), localMember.componentName(), true, true,
                 localCapabilities.loadFactor(), localCapabilities.commandNames(), localCapabilities.queryNames(), now);
     }
 
@@ -189,6 +213,7 @@ public class Membership implements SmartLifecycle {
                 capabilities.getClientId(),
                 capabilities.getComponentName(),
                 false,
+                true,
                 capabilities.getCommandsList().stream().mapToInt(CommandSubscription::getLoadFactor).findFirst()
                         .orElse(0),
                 capabilities.getCommandsList().stream().map(CommandSubscription::getCommand).collect(Collectors.toSet()),
@@ -202,7 +227,7 @@ public class Membership implements SmartLifecycle {
         Member last = lastKnown.get(endpoint);
         if (last != null && now.isBefore(last.seenAt().plus(retention))) {
             logger.debug("Capabilities of {} unreadable, last known kept ({})", endpoint, failure.getMessage());
-            return Optional.of(last);
+            return Optional.of(last.unreachable());
         }
         if (lastKnown.remove(endpoint) != null) {
             logger.info("Capabilities of {} unreadable for more than {}, member removed ({})",
@@ -236,11 +261,13 @@ public class Membership implements SmartLifecycle {
 
     @Override
     public void start() {
+        refreshSafely();
         scheduler = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform()
                 .name("joutio-grpc-membership")
                 .daemon(true)
                 .factory());
-        scheduler.scheduleWithFixedDelay(this::refreshSafely, 0, refreshInterval.toMillis(), TimeUnit.MILLISECONDS);
+        scheduler.scheduleWithFixedDelay(this::refreshSafely, refreshInterval.toMillis(), refreshInterval.toMillis(),
+                TimeUnit.MILLISECONDS);
     }
 
     @Override
@@ -256,5 +283,10 @@ public class Membership implements SmartLifecycle {
     @Override
     public boolean isRunning() {
         return scheduler != null;
+    }
+
+    @Override
+    public int getPhase() {
+        return PHASE;
     }
 }

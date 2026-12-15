@@ -74,8 +74,8 @@ public class ResourceServerAutoConfiguration {
         return new InMemoryOAuth2AuthorizedClientService(clientRegistrationRepository);
     }
 
+    /** Appels M2M sortants, avec le jeton du client {@code server-client} (agent de la console Axon). */
     @Bean
-    @org.springframework.context.annotation.Primary
     public RestTemplate restTemplate(OAuth2AuthorizedClientManager manager) {
         OAuth2ClientHttpRequestInterceptor interceptor =
                 new OAuth2ClientHttpRequestInterceptor(manager);

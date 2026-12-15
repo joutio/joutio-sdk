@@ -1,6 +1,8 @@
 package com.joutio.axon.grpc.query;
 
+import com.joutio.axon.grpc.BusMetrics;
 import com.joutio.axon.grpc.PeerChannels;
+import com.joutio.axon.grpc.membership.LocalCapabilities;
 import com.joutio.axon.grpc.membership.Member;
 import com.joutio.axon.grpc.membership.Membership;
 import io.axoniq.axonserver.grpc.query.QueryRequest;
@@ -43,12 +45,12 @@ import reactor.core.publisher.Mono;
 
 import java.lang.reflect.Type;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -61,7 +63,8 @@ import java.util.stream.Stream;
  * Bus de requêtes distribué par gRPC ({@code docs/backend/axon.md#bus-grpc-entre-pods}).
  *
  * <ul>
- *     <li>{@code query} : segment local si le pod a le handler, sinon un membre capable choisi en round-robin ;</li>
+ *     <li>{@code query} : segment local si le pod a le handler, sinon un membre capable choisi en round-robin, les
+ *     pairs joignables d'abord ; un pair injoignable ({@code UNAVAILABLE}) passe la main au suivant ;</li>
  *     <li>{@code scatterGather} : segment local et un appel par membre capable, bornés par le délai ;</li>
  *     <li>{@code streamingQuery} : segment local, sinon un membre capable, au rythme de l'abonné ;</li>
  *     <li>{@code subscriptionQuery} : un flux par membre capable, fusionnés ({@link DistributedSubscription}), puis
@@ -79,24 +82,26 @@ public class GrpcDistributedQueryBus implements QueryBus {
     private static final int DEFAULT_PRIORITY = 0;
 
     private final QueryBus localSegment;
+    private final LocalCapabilities localCapabilities;
     private final Membership membership;
     private final PeerChannels channels;
     private final QueryCodec codec;
     private final QueryBusSpanFactory spanFactory;
     private final Duration queryTimeout;
-    private final QueryBusMetrics metrics;
-    private final Map<String, AtomicInteger> localHandlers = new ConcurrentHashMap<>();
+    private final BusMetrics metrics;
     private final Set<DistributedSubscription<?>> subscriptions = ConcurrentHashMap.newKeySet();
     private final AtomicInteger roundRobin = new AtomicInteger();
 
     public GrpcDistributedQueryBus(QueryBus localSegment,
+                                   LocalCapabilities localCapabilities,
                                    Membership membership,
                                    PeerChannels channels,
                                    QueryCodec codec,
                                    QueryBusSpanFactory spanFactory,
                                    Duration queryTimeout,
-                                   QueryBusMetrics metrics) {
+                                   BusMetrics metrics) {
         this.localSegment = localSegment;
+        this.localCapabilities = localCapabilities;
         this.membership = membership;
         this.channels = channels;
         this.codec = codec;
@@ -104,11 +109,6 @@ public class GrpcDistributedQueryBus implements QueryBus {
         this.queryTimeout = queryTimeout;
         this.metrics = metrics;
         membership.addListener(topology -> subscriptions.forEach(subscription -> subscription.reconcile(topology)));
-    }
-
-    /** Requêtes servies par le pod, annoncées à ses pairs. */
-    public Set<String> localQueryNames() {
-        return Set.copyOf(localHandlers.keySet());
     }
 
     /** Abonnements ouverts par ce pod. */
@@ -119,11 +119,10 @@ public class GrpcDistributedQueryBus implements QueryBus {
     @Override
     public <R> Registration subscribe(String queryName, Type responseType,
                                       MessageHandler<? super QueryMessage<?, R>> handler) {
-        localHandlers.computeIfAbsent(queryName, name -> new AtomicInteger()).incrementAndGet();
         Registration registration = localSegment.subscribe(queryName, responseType, handler);
+        Runnable withdrawal = localCapabilities.addQuery(queryName);
         return () -> {
-            localHandlers.computeIfPresent(queryName,
-                    (name, count) -> count.decrementAndGet() <= 0 ? null : count);
+            withdrawal.run();
             return registration.cancel();
         };
     }
@@ -136,13 +135,13 @@ public class GrpcDistributedQueryBus implements QueryBus {
         Span span = spanFactory.createQuerySpan(query, true).start();
         try (SpanScope ignored = span.makeCurrent()) {
             QueryMessage<Q, R> propagated = spanFactory.propagateContext(query);
-            Optional<Member> target = pick(query.getQueryName());
-            if (target.isEmpty()) {
+            List<Member> candidates = candidates(query.getQueryName());
+            if (candidates.isEmpty()) {
                 NoHandlerForQueryException failure = new NoHandlerForQueryException(query);
                 span.recordException(failure).end();
                 return CompletableFuture.failedFuture(failure);
             }
-            return remoteQuery(target.get(), propagated, queryTimeout).whenComplete((response, failure) -> {
+            return queryFirstAvailable(candidates, 0, propagated).whenComplete((response, failure) -> {
                 if (failure != null) {
                     span.recordException(failure);
                 } else if (response.isExceptional()) {
@@ -159,7 +158,9 @@ public class GrpcDistributedQueryBus implements QueryBus {
         Duration budget = Duration.ofMillis(unit.toMillis(timeout));
         long deadline = System.nanoTime() + budget.toNanos();
         QueryMessage<Q, R> propagated = spanFactory.propagateContext(query);
-        List<CompletableFuture<QueryResponseMessage<R>>> remote = remoteHandlers(query.getQueryName()).stream()
+        List<CompletableFuture<QueryResponseMessage<R>>> remote = membership.topology()
+                .reachableQueryHandlers(query.getQueryName()).stream()
+                .filter(member -> !member.local())
                 .map(member -> remoteQuery(member, propagated, budget))
                 .toList();
         Stream<QueryResponseMessage<R>> local = handledLocally(query.getQueryName())
@@ -178,11 +179,11 @@ public class GrpcDistributedQueryBus implements QueryBus {
             return localSegment.streamingQuery(query);
         }
         return Flux.defer(() -> {
-            Optional<Member> target = pick(query.getQueryName());
-            if (target.isEmpty()) {
+            List<Member> candidates = candidates(query.getQueryName());
+            if (candidates.isEmpty()) {
                 return Flux.error(new NoHandlerForQueryException(query));
             }
-            return remoteStream(target.get(), spanFactory.propagateContext(query));
+            return remoteStream(candidates.getFirst(), spanFactory.propagateContext(query));
         });
     }
 
@@ -234,21 +235,56 @@ public class GrpcDistributedQueryBus implements QueryBus {
     }
 
     private boolean handledLocally(String queryName) {
-        return localHandlers.containsKey(queryName);
+        return localCapabilities.handlesQuery(queryName);
     }
 
-    private List<Member> remoteHandlers(String queryName) {
-        return membership.topology().queryHandlers(queryName).stream()
-                .filter(member -> !member.local())
-                .toList();
-    }
-
-    private Optional<Member> pick(String queryName) {
-        List<Member> capable = remoteHandlers(queryName);
-        if (capable.isEmpty()) {
-            return Optional.empty();
+    /**
+     * Pairs capables, dans l'ordre où les essayer : les joignables en round-robin, puis ceux gardés sur leurs
+     * dernières capacités connues, en dernier recours.
+     */
+    private List<Member> candidates(String queryName) {
+        List<Member> reachable = new ArrayList<>();
+        List<Member> retained = new ArrayList<>();
+        for (Member member : membership.topology().queryHandlers(queryName)) {
+            if (member.local()) {
+                continue;
+            }
+            if (member.reachable()) {
+                reachable.add(member);
+            } else {
+                retained.add(member);
+            }
         }
-        return Optional.of(capable.get(Math.floorMod(roundRobin.getAndIncrement(), capable.size())));
+        List<Member> ordered = new ArrayList<>(reachable.size() + retained.size());
+        if (!reachable.isEmpty()) {
+            int start = Math.floorMod(roundRobin.getAndIncrement(), reachable.size());
+            ordered.addAll(reachable.subList(start, reachable.size()));
+            ordered.addAll(reachable.subList(0, start));
+        }
+        ordered.addAll(retained);
+        return ordered;
+    }
+
+    /**
+     * Envoie la requête au premier candidat qui la reçoit : un pair injoignable ({@code UNAVAILABLE}) ne l'a pas
+     * traitée, le suivant la reçoit. Une lecture n'a pas d'effet : la renvoyer est sans risque.
+     */
+    private <Q, R> CompletableFuture<QueryResponseMessage<R>> queryFirstAvailable(List<Member> candidates, int index,
+                                                                                   QueryMessage<Q, R> query) {
+        CompletableFuture<QueryResponseMessage<R>> attempt = remoteQuery(candidates.get(index), query, queryTimeout);
+        if (index + 1 >= candidates.size()) {
+            return attempt;
+        }
+        return attempt.exceptionallyCompose(failure -> unavailable(failure)
+                ? queryFirstAvailable(candidates, index + 1, query)
+                : CompletableFuture.failedFuture(failure));
+    }
+
+    private static boolean unavailable(Throwable failure) {
+        Throwable mapped = failure instanceof CompletionException ? failure.getCause() : failure;
+        return mapped != null
+                && mapped.getCause() instanceof StatusRuntimeException status
+                && status.getStatus().getCode() == Status.Code.UNAVAILABLE;
     }
 
     private <Q, R> CompletableFuture<QueryResponseMessage<R>> remoteQuery(Member member, QueryMessage<Q, R> query,
@@ -267,8 +303,8 @@ public class GrpcDistributedQueryBus implements QueryBus {
                     @Override
                     public void onNext(QueryResponse response) {
                         QueryResponseMessage<R> message = codec.deserializeResponse(response, query.getResponseType());
-                        record(query, message.isExceptional() ? QueryBusMetrics.Outcome.ERROR
-                                : QueryBusMetrics.Outcome.SUCCESS, start);
+                        record(query, message.isExceptional() ? BusMetrics.Outcome.FAILURE
+                                : BusMetrics.Outcome.SUCCESS, start);
                         result.complete(message);
                     }
 
@@ -276,14 +312,14 @@ public class GrpcDistributedQueryBus implements QueryBus {
                     public void onError(Throwable failure) {
                         RuntimeException mapped = transportFailure(query, member, timeout, failure);
                         record(query, mapped.getCause() instanceof TimeoutException
-                                ? QueryBusMetrics.Outcome.TIMEOUT : QueryBusMetrics.Outcome.ERROR, start);
+                                ? BusMetrics.Outcome.TIMEOUT : BusMetrics.Outcome.ERROR, start);
                         result.completeExceptionally(mapped);
                     }
 
                     @Override
                     public void onCompleted() {
                         if (!result.isDone()) {
-                            record(query, QueryBusMetrics.Outcome.ERROR, start);
+                            record(query, BusMetrics.Outcome.ERROR, start);
                             result.completeExceptionally(new QueryExecutionException(
                                     "No response from " + member.clientId() + " for " + query.getQueryName(), null));
                         }
@@ -365,7 +401,7 @@ public class GrpcDistributedQueryBus implements QueryBus {
         }
     }
 
-    private void record(QueryMessage<?, ?> query, QueryBusMetrics.Outcome outcome, long start) {
-        metrics.queryCompleted(query.getQueryName(), outcome, Duration.ofNanos(System.nanoTime() - start));
+    private void record(QueryMessage<?, ?> query, BusMetrics.Outcome outcome, long start) {
+        metrics.querySent(query.getQueryName(), outcome, Duration.ofNanos(System.nanoTime() - start));
     }
 }

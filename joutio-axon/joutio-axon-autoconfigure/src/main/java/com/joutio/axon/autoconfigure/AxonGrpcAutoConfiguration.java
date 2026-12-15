@@ -1,27 +1,39 @@
 package com.joutio.axon.autoconfigure;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.joutio.axon.autoconfigure.metrics.MicrometerBusMetrics;
+import com.joutio.axon.grpc.BusMetrics;
+import com.joutio.axon.grpc.BusSerializer;
 import com.joutio.axon.grpc.GrpcEndpoint;
 import com.joutio.axon.grpc.GrpcServer;
 import com.joutio.axon.grpc.LocalMember;
 import com.joutio.axon.grpc.PeerChannels;
+import com.joutio.axon.grpc.command.CommandCodec;
+import com.joutio.axon.grpc.command.CommandGrpcService;
+import com.joutio.axon.grpc.command.GrpcCommandBusConnector;
+import com.joutio.axon.grpc.command.GrpcCommandRouter;
 import com.joutio.axon.grpc.membership.LocalCapabilities;
 import com.joutio.axon.grpc.membership.Membership;
 import com.joutio.axon.grpc.membership.MembershipGrpcService;
-import com.joutio.axon.grpc.security.BearerTokenClientInterceptor;
-import com.joutio.axon.grpc.security.BearerTokenServerInterceptor;
-import com.joutio.axon.autoconfigure.metrics.MicrometerQueryBusMetrics;
 import com.joutio.axon.grpc.query.EventEnvelopeModule;
 import com.joutio.axon.grpc.query.GrpcDistributedQueryBus;
-import com.joutio.axon.grpc.query.QueryBusMetrics;
 import com.joutio.axon.grpc.query.QueryCodec;
 import com.joutio.axon.grpc.query.QueryGrpcService;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.joutio.axon.grpc.security.BearerTokenClientInterceptor;
+import com.joutio.axon.grpc.security.BearerTokenServerInterceptor;
+import com.joutio.axon.grpc.security.CachingTokenVerifier;
 import io.grpc.ServerInterceptors;
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
+import org.axonframework.commandhandling.CommandBus;
+import org.axonframework.commandhandling.CommandBusSpanFactory;
+import org.axonframework.commandhandling.DefaultCommandBusSpanFactory;
+import org.axonframework.commandhandling.distributed.AnnotationRoutingStrategy;
 import org.axonframework.commandhandling.distributed.DistributedCommandBus;
+import org.axonframework.commandhandling.distributed.RoutingStrategy;
+import org.axonframework.commandhandling.distributed.UnresolvedRoutingKeyPolicy;
 import org.axonframework.queryhandling.DefaultQueryBusSpanFactory;
 import org.axonframework.queryhandling.QueryBus;
 import org.axonframework.queryhandling.QueryBusSpanFactory;
@@ -34,6 +46,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.cloud.client.discovery.DiscoveryClient;
@@ -52,15 +65,15 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.util.StringUtils;
 
 import java.time.Clock;
-import java.util.Set;
+import java.time.Duration;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Bus gRPC entre pods ({@code docs/backend/axon.md#bus-grpc-entre-pods}) : serveur gRPC du pod, canaux vers les
- * pairs, membership, sécurité M2M et bus de requêtes ({@link GrpcDistributedQueryBus}, {@link QueryGrpcService}).
- *
- * <p>Le bus de commandes passe encore par axon-springcloud ({@code sdk-grpc-commandes}).</p>
+ * pairs, membership, sécurité M2M, bus de commandes ({@link DistributedCommandBus} d'Axon sur
+ * {@link GrpcCommandRouter} et {@link GrpcCommandBusConnector}) et bus de requêtes ({@link GrpcDistributedQueryBus}).
  */
 @AutoConfiguration(after = AxonAutoConfiguration.class)
 @EnableConfigurationProperties(AxonGrpcProperties.class)
@@ -83,27 +96,8 @@ public class AxonGrpcAutoConfiguration {
     }
 
     @Bean
-    public LocalCapabilities grpcLocalCapabilities(ObjectProvider<LocalCommandCapabilities> commands,
-                                                   ObjectProvider<GrpcDistributedQueryBus> queries) {
-        return new LocalCapabilities() {
-            @Override
-            public int loadFactor() {
-                LocalCommandCapabilities local = commands.getIfAvailable();
-                return local == null ? DistributedCommandBus.INITIAL_LOAD_FACTOR : local.loadFactor();
-            }
-
-            @Override
-            public Set<String> commandNames() {
-                LocalCommandCapabilities local = commands.getIfAvailable();
-                return local == null ? Set.of() : local.commandNames();
-            }
-
-            @Override
-            public Set<String> queryNames() {
-                GrpcDistributedQueryBus bus = queries.getIfAvailable();
-                return bus == null ? Set.of() : bus.localQueryNames();
-            }
-        };
+    public LocalCapabilities grpcLocalCapabilities(AxonGrpcProperties properties) {
+        return new LocalCapabilities(properties.loadFactor());
     }
 
     @Bean(destroyMethod = "close")
@@ -128,6 +122,7 @@ public class AxonGrpcAutoConfiguration {
     /**
      * N'accepte que le jeton M2M des services : signature et validité par le {@link JwtDecoder} du pod, puis
      * sujet égal au client M2M ({@code client_credentials} n'a pas d'utilisateur). Un jeton de joueur est refusé.
+     * Un jeton accepté est gardé jusqu'à son expiration ({@link CachingTokenVerifier}).
      */
     @Bean
     public BearerTokenServerInterceptor grpcBearerTokenServerInterceptor(JwtDecoder jwtDecoder,
@@ -138,12 +133,13 @@ public class AxonGrpcAutoConfiguration {
                     + "' is required by the gRPC bus");
         }
         String m2mSubject = registration.getClientId();
-        return new BearerTokenServerInterceptor(token -> {
+        return new BearerTokenServerInterceptor(new CachingTokenVerifier(token -> {
             Jwt jwt = jwtDecoder.decode(token);
             if (!m2mSubject.equals(jwt.getSubject())) {
                 throw new IllegalArgumentException("not an M2M token");
             }
-        });
+            return jwt.getExpiresAt();
+        }, Clock.systemUTC()));
     }
 
     @Bean
@@ -151,22 +147,37 @@ public class AxonGrpcAutoConfiguration {
         return new MembershipGrpcService(localMember, localCapabilities);
     }
 
+    @Bean
+    public BusMetrics grpcBusMetrics(ObjectProvider<MeterRegistry> meterRegistry) {
+        MeterRegistry registry = meterRegistry.getIfAvailable();
+        return registry == null ? BusMetrics.NONE : new MicrometerBusMetrics(registry);
+    }
+
     /**
-     * Codec du bus de requêtes : sérialiseur Jackson sur une copie de l'{@link ObjectMapper} du transport Axon
-     * (tolérant aux constantes d'énumération inconnues, {@link AxonObjectMapperAutoConfiguration}), enrichie du codec
-     * {@link EventEnvelopeModule}. Il n'est pas exposé comme {@code Serializer} : les sérialiseurs général, message et
-     * événement d'Axon (format de l'event store) restent inchangés.
+     * Sérialiseur des messages du bus : une copie de l'{@link ObjectMapper} du transport Axon (tolérant aux constantes
+     * d'énumération inconnues, {@link AxonObjectMapperAutoConfiguration}), enrichie du codec
+     * {@link EventEnvelopeModule}. Les sérialiseurs général, message et événement d'Axon (format de l'event store)
+     * restent inchangés.
      */
     @Bean
-    public QueryCodec grpcQueryCodec(@Qualifier(AxonObjectMapperAutoConfiguration.AXON_OBJECT_MAPPER) ObjectMapper objectMapper,
-                                     RevisionResolver revisionResolver,
-                                     LocalMember localMember) {
-        ObjectMapper queryObjectMapper = objectMapper.copy();
-        queryObjectMapper.registerModule(new EventEnvelopeModule());
-        return new QueryCodec(JacksonSerializer.builder()
-                .objectMapper(queryObjectMapper)
+    public BusSerializer grpcBusSerializer(@Qualifier(AxonObjectMapperAutoConfiguration.AXON_OBJECT_MAPPER) ObjectMapper objectMapper,
+                                           RevisionResolver revisionResolver) {
+        ObjectMapper busObjectMapper = objectMapper.copy();
+        busObjectMapper.registerModule(new EventEnvelopeModule());
+        return new BusSerializer(JacksonSerializer.builder()
+                .objectMapper(busObjectMapper)
                 .revisionResolver(revisionResolver)
-                .build(), localMember);
+                .build());
+    }
+
+    @Bean
+    public QueryCodec grpcQueryCodec(BusSerializer busSerializer, LocalMember localMember) {
+        return new QueryCodec(busSerializer.serializer(), localMember);
+    }
+
+    @Bean
+    public CommandCodec grpcCommandCodec(BusSerializer busSerializer, LocalMember localMember) {
+        return new CommandCodec(busSerializer.serializer(), localMember);
     }
 
     @Bean
@@ -176,30 +187,89 @@ public class AxonGrpcAutoConfiguration {
         return new QueryGrpcService(localSegment, codec, querySpanFactory(spanFactory));
     }
 
+    @Bean
+    public CommandGrpcService grpcCommandService(@Qualifier("localSegment") CommandBus localSegment,
+                                                 CommandCodec codec,
+                                                 ObjectProvider<CommandBusSpanFactory> spanFactory) {
+        return new CommandGrpcService(localSegment, codec, commandSpanFactory(spanFactory));
+    }
+
     @Primary
     @Bean("distributedQueryBus")
     public GrpcDistributedQueryBus distributedQueryBus(@Qualifier("localSegment") QueryBus localSegment,
+                                                       LocalCapabilities localCapabilities,
                                                        Membership membership,
                                                        PeerChannels channels,
                                                        QueryCodec codec,
                                                        ObjectProvider<QueryBusSpanFactory> spanFactory,
-                                                       ObjectProvider<MeterRegistry> meterRegistry,
+                                                       BusMetrics metrics,
                                                        AxonGrpcProperties properties) {
-        QueryBusMetrics metrics = meterRegistry.getIfAvailable() == null ? QueryBusMetrics.NONE
-                : new MicrometerQueryBusMetrics(meterRegistry.getObject());
-        return new GrpcDistributedQueryBus(localSegment, membership, channels, codec, querySpanFactory(spanFactory),
-                properties.queryTimeout(), metrics);
+        return new GrpcDistributedQueryBus(localSegment, localCapabilities, membership, channels, codec,
+                querySpanFactory(spanFactory), properties.queryTimeout(), metrics);
+    }
+
+    /** Clé de routage d'une commande : son {@code @TargetAggregateIdentifier}, sinon une clé aléatoire. */
+    @Bean
+    @ConditionalOnMissingBean
+    public RoutingStrategy routingStrategy() {
+        return AnnotationRoutingStrategy.builder()
+                .fallbackRoutingStrategy(UnresolvedRoutingKeyPolicy.RANDOM_KEY)
+                .build();
+    }
+
+    @Bean
+    public GrpcCommandRouter grpcCommandRouter(RoutingStrategy routingStrategy,
+                                               LocalCapabilities localCapabilities,
+                                               Membership membership) {
+        GrpcCommandRouter router = new GrpcCommandRouter(routingStrategy, localCapabilities);
+        membership.addListener(router);
+        return router;
+    }
+
+    @Bean
+    public GrpcCommandBusConnector grpcCommandBusConnector(@Qualifier("localSegment") CommandBus localSegment,
+                                                           LocalCapabilities localCapabilities,
+                                                           PeerChannels channels,
+                                                           CommandCodec codec,
+                                                           RoutingStrategy routingStrategy,
+                                                           BusMetrics metrics,
+                                                           AxonGrpcProperties properties) {
+        return new GrpcCommandBusConnector(localSegment, localCapabilities, channels, codec, routingStrategy,
+                properties.commandTimeout(), metrics);
+    }
+
+    @Primary
+    @Bean("distributedCommandBus")
+    public DistributedCommandBus distributedCommandBus(GrpcCommandRouter router,
+                                                       GrpcCommandBusConnector connector,
+                                                       org.axonframework.config.Configuration axonConfiguration,
+                                                       ObjectProvider<CommandBusSpanFactory> spanFactory,
+                                                       AxonGrpcProperties properties) {
+        DistributedCommandBus commandBus = DistributedCommandBus.builder()
+                .commandRouter(router)
+                .connector(connector)
+                .messageMonitor(axonConfiguration.messageMonitor(DistributedCommandBus.class, "commandBus"))
+                .spanFactory(commandSpanFactory(spanFactory))
+                .build();
+        commandBus.updateLoadFactor(properties.loadFactor());
+        return commandBus;
     }
 
     @Bean
     public GrpcServer grpcServer(AxonGrpcProperties properties,
                                  MembershipGrpcService membershipService,
+                                 CommandGrpcService commandService,
                                  QueryGrpcService queryService,
                                  BearerTokenServerInterceptor security,
                                  @Qualifier("grpcExecutor") ExecutorService executor) {
+        Duration keepAlive = properties.keepAlive();
         return new GrpcServer(NettyServerBuilder.forPort(properties.port())
                 .executor(executor)
+                .keepAliveTime(keepAlive.toMillis(), TimeUnit.MILLISECONDS)
+                .keepAliveTimeout(keepAliveTimeout(keepAlive).toMillis(), TimeUnit.MILLISECONDS)
+                .permitKeepAliveTime(keepAlive.dividedBy(2).toMillis(), TimeUnit.MILLISECONDS)
                 .addService(ServerInterceptors.intercept(membershipService, security))
+                .addService(ServerInterceptors.intercept(commandService, security))
                 .addService(ServerInterceptors.intercept(queryService, security)),
                 () -> {
                     membershipService.leave();
@@ -208,18 +278,16 @@ public class AxonGrpcAutoConfiguration {
                 properties.shutdownGrace());
     }
 
-    private static QueryBusSpanFactory querySpanFactory(ObjectProvider<QueryBusSpanFactory> spanFactory) {
-        return spanFactory.getIfAvailable(() -> DefaultQueryBusSpanFactory.builder()
-                .spanFactory(NoOpSpanFactory.INSTANCE)
-                .build());
-    }
-
     @Bean
     public PeerChannels grpcPeerChannels(BearerTokenClientInterceptor credentials,
-                                         @Qualifier("grpcExecutor") ExecutorService executor) {
+                                         @Qualifier("grpcExecutor") ExecutorService executor,
+                                         AxonGrpcProperties properties) {
+        Duration keepAlive = properties.keepAlive();
         return new PeerChannels(endpoint -> NettyChannelBuilder.forAddress(endpoint.host(), endpoint.port())
                 .usePlaintext()
                 .executor(executor)
+                .keepAliveTime(keepAlive.toMillis(), TimeUnit.MILLISECONDS)
+                .keepAliveTimeout(keepAliveTimeout(keepAlive).toMillis(), TimeUnit.MILLISECONDS)
                 .intercept(credentials)
                 .build());
     }
@@ -235,7 +303,10 @@ public class AxonGrpcAutoConfiguration {
                 Clock.systemUTC());
     }
 
-    /** Un changement de découverte (pod ajouté ou retiré) relit aussitôt les capacités. */
+    /**
+     * Un changement de découverte (pod ajouté ou retiré, publié par la découverte Kubernetes) relit aussitôt les
+     * capacités, sans attendre le prochain rafraîchissement.
+     */
     @Bean
     public ApplicationListener<HeartbeatEvent> grpcMembershipHeartbeatListener(Membership membership) {
         return event -> membership.refreshSoon();
@@ -260,5 +331,22 @@ public class AxonGrpcAutoConfiguration {
                     .tag("role", "provider")
                     .register(meters);
         });
+    }
+
+    /** Un pair qui ne répond pas à un ping dans ce délai est tenu pour perdu. */
+    private static Duration keepAliveTimeout(Duration keepAlive) {
+        return keepAlive.dividedBy(3);
+    }
+
+    private static QueryBusSpanFactory querySpanFactory(ObjectProvider<QueryBusSpanFactory> spanFactory) {
+        return spanFactory.getIfAvailable(() -> DefaultQueryBusSpanFactory.builder()
+                .spanFactory(NoOpSpanFactory.INSTANCE)
+                .build());
+    }
+
+    private static CommandBusSpanFactory commandSpanFactory(ObjectProvider<CommandBusSpanFactory> spanFactory) {
+        return spanFactory.getIfAvailable(() -> DefaultCommandBusSpanFactory.builder()
+                .spanFactory(NoOpSpanFactory.INSTANCE)
+                .build());
     }
 }

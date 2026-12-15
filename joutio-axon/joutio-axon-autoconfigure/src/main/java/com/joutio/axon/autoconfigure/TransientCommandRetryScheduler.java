@@ -4,7 +4,6 @@ import org.axonframework.commandhandling.CommandMessage;
 import org.axonframework.commandhandling.NoHandlerForCommandException;
 import org.axonframework.commandhandling.distributed.CommandDispatchException;
 import org.axonframework.commandhandling.gateway.RetryScheduler;
-import org.axonframework.messaging.RemoteHandlingException;
 import org.axonframework.modelling.command.ConcurrencyException;
 
 import java.util.List;
@@ -20,8 +19,8 @@ import java.util.Set;
  *   injoignable ou anneau en cours de reconstruction.</li>
  * </ul>
  *
- * <p>Une exception distante n'arrive que sous forme de description ({@link RemoteHandlingException}) :
- * on y cherche le nom de ces classes. Un refus métier n'est jamais réessayé.</p>
+ * <p>Le bus gRPC rend ces échecs typés, y compris quand ils viennent d'un pair ({@code CommandCodec}). Un refus
+ * métier, un délai dépassé ou un appel coupé n'est jamais réessayé.</p>
  */
 public class TransientCommandRetryScheduler implements RetryScheduler {
 
@@ -50,11 +49,6 @@ public class TransientCommandRetryScheduler implements RetryScheduler {
         for (Throwable current = failure; current != null; current = current.getCause()) {
             Throwable candidate = current;
             if (TRANSIENT.stream().anyMatch(type -> type.isInstance(candidate))) {
-                return true;
-            }
-            if (current instanceof RemoteHandlingException remote && remote.getExceptionDescriptions().stream()
-                    .anyMatch(description -> TRANSIENT.stream()
-                            .anyMatch(type -> description.startsWith(type.getName())))) {
                 return true;
             }
         }

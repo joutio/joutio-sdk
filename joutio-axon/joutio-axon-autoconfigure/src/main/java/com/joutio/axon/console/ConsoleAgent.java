@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Agent de push de l'état Axon vers {@code joutio-console} (équivalent open source de l'agent
  * Axoniq Platform) : snapshot périodique (défaut 15 s) des event processors, segments et DLQ,
- * envoyé en M2M via le {@link RestTemplate} OAuth2 {@code @Primary} du SDK.
+ * envoyé en M2M via le {@link RestTemplate} OAuth2 du SDK.
  *
  * <p>Activé par {@code joutio.axon.console.enabled=true} (défaut {@code false} tant que le service
  * console n'est pas déployé). Un échec de push ne doit <b>jamais</b> impacter le service : toute

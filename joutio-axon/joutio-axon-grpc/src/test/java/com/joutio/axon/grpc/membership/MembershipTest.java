@@ -163,11 +163,12 @@ class MembershipTest {
 
     private Pod pod(String clientId, String component, int port, Set<String> commands, Set<String> queries) {
         LocalMember member = new LocalMember(clientId, component, new GrpcEndpoint("10.0.0." + port, 8124));
-        MembershipGrpcService service = new MembershipGrpcService(member, new StaticCapabilities(commands, queries));
+        MembershipGrpcService service = new MembershipGrpcService(member, capabilities(commands, queries));
         BearerTokenServerInterceptor security = new BearerTokenServerInterceptor(token -> {
             if (!VALID_TOKEN.equals(token)) {
                 throw new IllegalArgumentException("not an M2M token");
             }
+            return null;
         });
         try {
             Server server = InProcessServerBuilder.forName(member.endpoint().toString())
@@ -200,12 +201,11 @@ class MembershipTest {
     private record Pod(LocalMember member, MembershipGrpcService service, Server server) {
     }
 
-    private record StaticCapabilities(Set<String> commandNames, Set<String> queryNames) implements LocalCapabilities {
-
-        @Override
-        public int loadFactor() {
-            return 100;
-        }
+    private static LocalCapabilities capabilities(Set<String> commands, Set<String> queries) {
+        LocalCapabilities capabilities = new LocalCapabilities(100);
+        commands.forEach(capabilities::addCommand);
+        queries.forEach(capabilities::addQuery);
+        return capabilities;
     }
 
     private static final class FakeDiscovery implements DiscoveryClient {

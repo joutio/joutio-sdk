@@ -1,15 +1,16 @@
 package com.joutio.axon.autoconfigure;
 
 import org.axonframework.commandhandling.CommandExecutionException;
+import org.axonframework.commandhandling.NoHandlerForCommandException;
 import org.axonframework.commandhandling.SimpleCommandBus;
+import org.axonframework.commandhandling.distributed.CommandDispatchException;
 import org.axonframework.commandhandling.gateway.CommandGateway;
-import org.axonframework.messaging.RemoteExceptionDescription;
-import org.axonframework.messaging.RemoteHandlingException;
 import org.axonframework.modelling.command.ConcurrencyException;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
-import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -23,21 +24,25 @@ class TransientCommandRetrySchedulerTest {
     }
 
     @Test
-    void remoteSequenceConflict_isTransient() {
-        RemoteHandlingException remote = new RemoteHandlingException(new RemoteExceptionDescription(List.of(
-                "org.axonframework.modelling.command.ConcurrencyException: An event for aggregate [g] at sequence [5]")));
-
+    void undeliveredCommand_isTransient() {
         assertThat(TransientCommandRetryScheduler.isTransient(
-                new CommandExecutionException("The remote handler threw an exception", remote))).isTrue();
+                new CommandDispatchException("game-2 unavailable", null))).isTrue();
+        assertThat(TransientCommandRetryScheduler.isTransient(
+                new NoHandlerForCommandException("ring being rebuilt"))).isTrue();
     }
 
     @Test
-    void businessRefusal_isNotRetried() {
-        RemoteHandlingException remote = new RemoteHandlingException(new RemoteExceptionDescription(List.of(
-                "com.joutio.game.domain.exception.GameProblems$GameAlreadyEndedProblem: ended")));
-
+    void wrappedSequenceConflict_isTransient() {
         assertThat(TransientCommandRetryScheduler.isTransient(
-                new CommandExecutionException("The remote handler threw an exception", remote))).isFalse();
+                new CommandExecutionException("handler failed", new ConcurrencyException("seq 5")))).isTrue();
+    }
+
+    @Test
+    void businessRefusalOrTimeout_isNotRetried() {
+        assertThat(TransientCommandRetryScheduler.isTransient(new CommandExecutionException("ended", null,
+                Map.of("type", "urn:joutio:game:ended")))).isFalse();
+        assertThat(TransientCommandRetryScheduler.isTransient(new CommandExecutionException("no response in time",
+                new TimeoutException("deadline exceeded")))).isFalse();
         assertThat(TransientCommandRetryScheduler.isTransient(new IllegalStateException("refus"))).isFalse();
     }
 
@@ -54,7 +59,7 @@ class TransientCommandRetrySchedulerTest {
         CommandGatewayRetryAutoConfiguration autoConfiguration = new CommandGatewayRetryAutoConfiguration();
         try {
             CommandGateway gateway = autoConfiguration.commandGateway(commandBus,
-                    new CommandBusResilienceProperties(3, Duration.ofMillis(10), null));
+                    new CommandBusResilienceProperties(3, Duration.ofMillis(10)));
 
             Object result = gateway.send("close-round").get();
 
@@ -76,7 +81,7 @@ class TransientCommandRetrySchedulerTest {
         CommandGatewayRetryAutoConfiguration autoConfiguration = new CommandGatewayRetryAutoConfiguration();
         try {
             CommandGateway gateway = autoConfiguration.commandGateway(commandBus,
-                    new CommandBusResilienceProperties(3, Duration.ofMillis(10), null));
+                    new CommandBusResilienceProperties(3, Duration.ofMillis(10)));
 
             assertThatThrownBy(() -> gateway.send("close-round").get()).hasCauseInstanceOf(IllegalStateException.class);
             assertThat(attempts).hasValue(1);

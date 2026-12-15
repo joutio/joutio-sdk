@@ -38,16 +38,6 @@ public class AxonDistributedEnvironmentPostProcessor implements EnvironmentPostP
         defaultProperties.put("axon.serializer.event", "jackson");
         defaultProperties.put("axon.update-check.disabled", true);
 
-        defaultProperties.put("axon.distributed.enabled", true);
-        defaultProperties.put("axon.distributed.spring-cloud.enabled", true);
-        defaultProperties.put("axon.distributed.spring-cloud.mode", "rest");
-        defaultProperties.put("axon.distributed.load-factor", 100);
-        // Pas d'ignore-listing Axon (exclusion d'1 min par émetteur sur un seul échec) : le SDK garde les
-        // dernières capacités connues (CapabilityDiscoveryAutoConfiguration).
-        defaultProperties.put("axon.distributed.spring-cloud.enable-ignore-listing", false);
-        defaultProperties.put("axon.distributed.spring-cloud.enable-accept-all-commands", false);
-        defaultProperties.put("axon.distributed.spring-cloud.rest-mode-url", "/command-capabilities");
-
         // Colonnes binaires des entités Axon (@Lob) en bytea plutôt qu'en large objects (oid) :
         // chaque mise à jour d'un token ou d'une saga laissait un large object orphelin.
         // Nom en clair : référencer la classe chargerait Hibernate, optionnel pour ce module.
@@ -85,10 +75,9 @@ public class AxonDistributedEnvironmentPostProcessor implements EnvironmentPostP
         // Ne découvre que les services participant au bus Axon (label app.kubernetes.io/component=axon).
         defaultProperties.put("spring.cloud.kubernetes.discovery.filter",
                 "#root.metadata.labels?.get('app.kubernetes.io/component') == 'axon'");
-        // Inclure les endpoints non-`Ready` : sinon, pendant le démarrage, le pod local n'apparaît
-        // pas dans les Endpoints, et un HeartbeatEvent reconstruit le ConsistentHash SANS le membre
-        // local -> les commandes locales échouent en `No node known to accept command` (seeders,
-        // sagas). Le fallback Registration porte l'IP du pod pour être reconnu comme local.
+        // Inclure les endpoints non-`Ready` : sinon, pendant le démarrage, le pod local n'apparaît pas dans
+        // les Endpoints, donc pas dans sa propre topologie gRPC, et ses commandes locales (seeders, sagas)
+        // échouent en `No node known to accept command`. Le membre local est reconnu par son adresse (LocalAddress).
         defaultProperties.put("spring.cloud.kubernetes.discovery.include-not-ready-addresses", true);
 
         MutablePropertySources propertySources = environment.getPropertySources();

@@ -20,9 +20,14 @@ public record Topology(List<Member> members) {
         return members.stream().filter(member -> member.commandNames().contains(commandName)).toList();
     }
 
-    /** Membres capables de traiter cette requête. */
+    /** Membres capables de traiter cette requête, joignables ou gardés sur leurs dernières capacités. */
     public List<Member> queryHandlers(String queryName) {
         return members.stream().filter(member -> member.queryNames().contains(queryName)).toList();
+    }
+
+    /** Membres capables de traiter cette requête dont la dernière lecture a réussi. */
+    public List<Member> reachableQueryHandlers(String queryName) {
+        return queryHandlers(queryName).stream().filter(Member::reachable).toList();
     }
 
     boolean sameAs(Topology other) {

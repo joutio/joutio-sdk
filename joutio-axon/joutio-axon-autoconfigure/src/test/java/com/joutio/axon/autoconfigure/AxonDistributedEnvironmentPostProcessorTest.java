@@ -41,11 +41,11 @@ class AxonDistributedEnvironmentPostProcessorTest {
     }
 
     @Test
-    void keepsAxonDistributedDefaults() {
+    void leavesKubernetesDiscoveryToTheProductionEnvironment() {
         postProcessor.postProcessEnvironment(environment, new SpringApplication());
 
-        assertThat(environment.getProperty("axon.distributed.enabled", Boolean.class)).isTrue();
         assertThat(environment.getProperty("spring.cloud.kubernetes.discovery.enabled", Boolean.class)).isFalse();
+        assertThat(environment.getProperty("axon.axonserver.enabled", Boolean.class)).isFalse();
     }
 
     @Test
@@ -78,11 +78,4 @@ class AxonDistributedEnvironmentPostProcessorTest {
         assertThat(kafka.buildConsumerProperties()).containsEntry("fetch.max.wait.ms", "5000");
     }
 
-    @Test
-    void replacesAxonIgnoreListingWithLastKnownCapabilities() {
-        postProcessor.postProcessEnvironment(environment, new SpringApplication());
-
-        assertThat(environment.getProperty("axon.distributed.spring-cloud.enable-ignore-listing", Boolean.class))
-                .isFalse();
-    }
 }

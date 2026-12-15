@@ -36,7 +36,6 @@
 
         <axon.version>4.13.1</axon.version>
         <axon-kafka-extension.version>4.12.1</axon-kafka-extension.version>
-        <axon-springcloud-extension.version>4.12.1</axon-springcloud-extension.version>
         <!-- Alignées sur axonserver-connector-java (bus gRPC entre pods). -->
         <grpc.version>1.76.0</grpc.version>
         <protobuf.version>4.33.1</protobuf.version>
@@ -130,18 +129,6 @@
                 <groupId>org.axonframework.extensions.kafka</groupId>
                 <artifactId>axon-kafka-spring-boot-autoconfigure</artifactId>
                 <version>${axon-kafka-extension.version}</version>
-            </dependency>
-
-            <!-- Extension Axon Spring Cloud -->
-            <dependency>
-                <groupId>org.axonframework.extensions.springcloud</groupId>
-                <artifactId>axon-springcloud</artifactId>
-                <version>${axon-springcloud-extension.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>org.axonframework.extensions.springcloud</groupId>
-                <artifactId>axon-springcloud-spring-boot-autoconfigure</artifactId>
-                <version>${axon-springcloud-extension.version}</version>
             </dependency>
 
             <!-- DB Scheduler (deadlines persistantes) -->
