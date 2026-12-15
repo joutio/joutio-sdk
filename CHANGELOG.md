@@ -1,3 +1,9 @@
+## [0.8.1](https://github.com/joutio/joutio-sdk/compare/v0.8.0...v0.8.1) (2026-12-15)
+
+### Bug Fixes
+
+* **grpc:** signal a distributed subscription outside its lock ([90df04f](https://github.com/joutio/joutio-sdk/commit/90df04fa683fa7f9d4e1c70b876d6af81a026d6b))
+
 ## [0.8.0](https://github.com/joutio/joutio-sdk/compare/v0.7.0...v0.8.0) (2026-12-15)
 
 ### ⚠ BREAKING CHANGES
