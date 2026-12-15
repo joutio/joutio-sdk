@@ -63,7 +63,6 @@ Les services déclarent `joutio-microservice-core` (domain) et `joutio-microserv
 | `AxonGrpcAutoConfiguration` | `joutio.axon.grpc.port` (8124), `.client-id` (`HOSTNAME`), `.membership-refresh` (30 s), `.capabilities-timeout` (3 s), `.capabilities-retention` (2 min), `.shutdown-grace` (10 s), `.query-timeout` (10 s) | serveur gRPC du pod (threads virtuels), membres et capacités des pairs relus à chaque intervalle et à chaque heartbeat de découverte, JWT M2M `server-client` exigé ; bus de requêtes `@Primary` (`distributedQueryBus`) ; jauges `joutio.axon.grpc.members` et `joutio.axon.subscription.active`, timer `joutio.axon.grpc.query`, compteur `joutio.axon.subscription.updates` ; membres dans l'instantané console et `GET /internal/console/members` (la console y lit les handlers de chaque application) |
 | `NotifiedEventStoreAutoConfiguration` | `axon.eventstore.*` (`fetch-delay` 5 s, défaut du SDK) | event store embarqué `NotifiedEventStore` : `NOTIFY axon_events` dans la transaction qui enregistre des événements, `EventStoreNotificationListener` (`LISTEN` sur une connexion dédiée, hors pool) qui réveille la lecture de l'event store à chaque commit d'une autre réplique ; le publisher Kafka ne dépend plus de `fetch-delay` |
 | `TrackingProcessorDefaultsAutoConfiguration` | `joutio.axon.event-availability-timeout` (15 s), `axon.eventhandling.tokenstore.claim-timeout` (30 s, défaut du SDK) | réglages communs de tous les tracking processors ; token initial en tête pour les groupes `@Saga` |
-| `InstanceScopedProcessingGroupsAutoConfiguration` | `joutio.axon.instance-scoped-groups` | subscribing processors sur une source Kafka partagée par pod : un consumer, group `<application>.<HOSTNAME>`, fin du topic, aucun offset commité, aucun token |
 | `SegmentedProcessingGroupsAutoConfiguration` + `SegmentRebalancer` | `joutio.axon.processors.<groupe>.segments`, `joutio.axon.rebalance-interval` (30 s) | groupe global segmenté, un thread par segment ; répartition des segments entre répliques découvertes ; métriques `joutio.axon.rebalancer.*` |
 | `AxonConsole*AutoConfiguration` | `joutio.axon.console.*`, `joutio.axon.dlq.*` | DLQ et nombre d'essais, état des processors, lag, claims, API interne, agent vers `joutio-console` |
 | `AxonDistributedDeadlineAutoConfiguration` | `joutio.axon.deadline.threads` (4) | deadlines < 5 min en mémoire sur un pool de threads (Axon n'en prend qu'un), au-delà db-scheduler (`CombinedDeadlineManager`) ; timer `joutio.axon.deadline.delay{deadline}` (retard réel − prévu) |
@@ -79,7 +78,6 @@ Les défauts sont posés en priorité la plus basse. Un service ne redéclare **
 
 - **DLQ active par défaut** : un événement en échec est mis de côté au lieu de bloquer le segment.
   Sont exclus :
-  - les groupes instance-scopés ;
   - les sagas ;
   - les groupes de `joutio.axon.dlq.excluded-groups`.
 - Chaque mise en DLQ compte l'essai dans les diagnostics de la lettre (`attempts`, `DeadLetterAttempts`).
@@ -116,8 +114,7 @@ Release par `lib-release.yml`. Une évolution du SDK suit la chaîne :
   `No node known to accept command`. Ne jamais créer d'autre `RestTemplate` dans une
   auto-configuration partagée.
 - **Processing groups** : chaque classe de handlers déclare `@ProcessingGroup` (kebab-case), sinon
-  le démarrage échoue. Un replay ciblé consiste à supprimer la ligne `token_entry` du groupe (un
-  groupe instance-scopé n'a pas de token et ne se rejoue pas).
+  le démarrage échoue. Un replay ciblé consiste à supprimer la ligne `token_entry` du groupe.
 - **Partitions** : `Axon.Events` est déclaré à 1 partition (`joutio.axon.kafka.partitions`). Chaque
   segment lit toutes les partitions : en ajouter ne parallélise rien. Le parallélisme passe par
   `joutio.axon.processors` ([axon](../../docs/backend/axon.md#segments-et-répliques)).
@@ -178,10 +175,6 @@ Release par `lib-release.yml`. Une évolution du SDK suit la chaîne :
   `streamingQuery` et `subscriptionQuery`.
 - Le fournisseur d'une requête l'exécute sur le bean `localSegment` (le `SimpleQueryBus` d'Axon) : les intercepteurs
   de handler enregistrés sur `distributedQueryBus` y sont délégués et s'appliquent aux requêtes venues des pairs.
-- **Groupes instance-scopés** : leurs handlers tournent l'un après l'autre sur le thread de l'unique
-  consumer du pod. Ils restent non bloquants (envoi STOMP, appels asynchrones), sinon un handler lent
-  retarde tous les groupes. Pas de DLQ ni de replay : une exception est journalisée, l'événement
-  suivant est traité.
 - **jmolecules-jackson 0.34** (dé)sérialise l'attribut d'un value object sans contextualiser son (dé)sérialiseur : une
   `Map` enveloppée (`QuestionContents`, `TopicTeam`…) échoue (clé nulle). `JoutioJMoleculesModule` corrige les deux sens ;
   son auto-configuration retire le bean `jMoleculesModule`. Un attribut `@Nullable` (record) s'écrit `null` et se relit en value object (`LeaderboardPeriod.allTime()`), jamais en `null`. Un test de contrat JSON d'un service enregistre

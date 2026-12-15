@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit;
  * Applique les réglages communs du SDK à une configuration de tracking processor.
  *
  * <p>Toute configuration enregistrée par nom remplace entièrement la configuration par défaut :
- * chaque enregistrement du SDK (défaut, groupes segmentés, groupes instance-scopés) passe donc par
+ * chaque enregistrement du SDK (défaut, groupes segmentés) passe donc par
  * {@link #apply(String, TrackingEventProcessorConfiguration)}.</p>
  *
  * <p>Sagas : sans configuration propre, Axon démarre un groupe de saga à la <b>tête</b> du flux.

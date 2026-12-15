@@ -20,29 +20,17 @@ import java.util.Map;
  *
  * <p>Seule la configuration du processor change : la source reste le flux Kafka streamable posé
  * par {@link AxonDistributedKafkaAutoConfiguration} (passer par
- * {@code axon.eventhandling.processors.*} rebrancherait le groupe sur l'event store local). Un
- * groupe instance-scopé ne se segmente pas : chaque réplique y lit déjà tout le flux.</p>
+ * {@code axon.eventhandling.processors.*} rebrancherait le groupe sur l'event store local).</p>
  */
 @AutoConfiguration
-@EnableConfigurationProperties({
-        SegmentedProcessingGroupsProperties.class,
-        InstanceScopedProcessingGroupsProperties.class
-})
+@EnableConfigurationProperties(SegmentedProcessingGroupsProperties.class)
 public class SegmentedProcessingGroupsAutoConfiguration {
 
     @Bean
     public ConfigurerModule segmentedProcessingGroupsConfigurer(
             SegmentedProcessingGroupsProperties properties,
-            InstanceScopedProcessingGroupsProperties instanceScoped,
             TrackingProcessorDefaults defaults) {
         Map<String, SegmentedProcessingGroupsProperties.Processor> processors = properties.processors();
-        processors.keySet().stream()
-                .filter(instanceScoped.instanceScopedGroups()::contains)
-                .findFirst()
-                .ifPresent(group -> {
-                    throw new IllegalStateException(
-                            "Processing group [" + group + "] is instance-scoped and cannot be segmented.");
-                });
         return configurer -> configurer.eventProcessing(eventProcessing -> processors.forEach(
                 (group, processor) -> eventProcessing.registerTrackingEventProcessorConfiguration(group,
                         configuration -> defaults.apply(group, TrackingEventProcessorConfiguration

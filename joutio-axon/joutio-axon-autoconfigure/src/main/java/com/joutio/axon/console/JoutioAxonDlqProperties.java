@@ -12,10 +12,8 @@ import java.util.List;
  * dont le handler échoue est alors <b>enqueued</b> (politique par défaut d'Axon) au lieu de bloquer
  * indéfiniment le segment du processor — c'est la correction du « poison event ».</p>
  *
- * <p>Sont automatiquement exclus : les groupes <b>instance-scopés</b>
- * ({@code joutio.axon.instance-scoped-groups}, suffixés par pod — une DLQ par pod orphelinerait les
- * lignes), les groupes dont le nom contient un point (FQCN de sagas — Axon ne wrappe pas les sagas
- * avec la DLQ), et la liste {@link #excludedGroups()}.</p>
+ * <p>Sont automatiquement exclus : les groupes dont le nom contient un point (FQCN de sagas — Axon ne
+ * wrappe pas les sagas avec la DLQ), et la liste {@link #excludedGroups()}.</p>
  *
  * <ul>
  *     <li>{@code enabled} — défaut {@code true} ;</li>

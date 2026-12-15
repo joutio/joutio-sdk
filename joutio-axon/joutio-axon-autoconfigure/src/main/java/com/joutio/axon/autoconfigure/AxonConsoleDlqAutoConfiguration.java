@@ -52,7 +52,6 @@ public class AxonConsoleDlqAutoConfiguration {
     @ConditionalOnMissingBean(DeadLetterQueueProviderConfigurerModule.class)
     public JoutioDeadLetterQueueProviderConfigurerModule joutioDeadLetterQueueProviderConfigurerModule(
             JoutioAxonDlqProperties dlqProperties,
-            InstanceScopedProcessingGroupsProperties instanceScopedProperties,
             EventProcessorProperties axonProperties,
             EntityManagerProvider entityManagerProvider,
             TransactionManager transactionManager,
@@ -64,7 +63,7 @@ public class AxonConsoleDlqAutoConfiguration {
                         transactionManager, genericSerializer, eventSerializer);
         logger.info("Joutio Axon DLQ auto-configuration enabled");
         return new JoutioDeadLetterQueueProviderConfigurerModule(
-                dlqProperties, instanceScopedProperties.instanceScopedGroups(), axonProperties, provider);
+                dlqProperties, axonProperties, provider);
     }
 
     private static SequencedDeadLetterQueue<EventMessage<?>> buildQueue(

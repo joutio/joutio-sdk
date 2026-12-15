@@ -12,7 +12,6 @@ import org.axonframework.messaging.StreamableMessageSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 
-import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -29,7 +28,6 @@ class SegmentedProcessingGroupsAutoConfigurationTest {
                 .segmentedProcessingGroupsConfigurer(
                         new SegmentedProcessingGroupsProperties(
                                 Map.of("saga-like", new SegmentedProcessingGroupsProperties.Processor(4)), null),
-                        new InstanceScopedProcessingGroupsProperties(List.of(), null),
                         TrackingProcessorDefaultsTest.defaults())
                 .configureModule(configurer);
 
@@ -48,7 +46,6 @@ class SegmentedProcessingGroupsAutoConfigurationTest {
         new SegmentedProcessingGroupsAutoConfiguration()
                 .segmentedProcessingGroupsConfigurer(
                         new SegmentedProcessingGroupsProperties(null, null),
-                        new InstanceScopedProcessingGroupsProperties(List.of(), null),
                         TrackingProcessorDefaultsTest.defaults())
                 .configureModule(configurer);
 
@@ -58,20 +55,6 @@ class SegmentedProcessingGroupsAutoConfigurationTest {
                 .eventProcessor("saga-like", TrackingEventProcessor.class)
                 .orElseThrow()
                 .maxCapacity()).isEqualTo(1);
-    }
-
-    @Test
-    void instanceScopedGroup_cannotBeSegmented() {
-        SegmentedProcessingGroupsAutoConfiguration autoConfiguration = new SegmentedProcessingGroupsAutoConfiguration();
-        SegmentedProcessingGroupsProperties properties = new SegmentedProcessingGroupsProperties(
-                Map.of("fanout", new SegmentedProcessingGroupsProperties.Processor(2)), null);
-        InstanceScopedProcessingGroupsProperties instanceScoped =
-                new InstanceScopedProcessingGroupsProperties(List.of("fanout"), null);
-
-        assertThatThrownBy(() -> autoConfiguration.segmentedProcessingGroupsConfigurer(
-                properties, instanceScoped, TrackingProcessorDefaultsTest.defaults()))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("fanout");
     }
 
     @Test

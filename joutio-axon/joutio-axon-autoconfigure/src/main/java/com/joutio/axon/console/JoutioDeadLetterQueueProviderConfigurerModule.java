@@ -9,7 +9,6 @@ import org.axonframework.springboot.util.DeadLetterQueueProviderConfigurerModule
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.List;
 import java.util.function.Function;
 
 /**
@@ -29,24 +28,21 @@ public class JoutioDeadLetterQueueProviderConfigurerModule extends DeadLetterQue
             LoggerFactory.getLogger(JoutioDeadLetterQueueProviderConfigurerModule.class);
 
     private final JoutioAxonDlqProperties properties;
-    private final List<String> instanceScopedGroups;
     private final Function<String, Function<Configuration, SequencedDeadLetterQueue<EventMessage<?>>>> provider;
 
     public JoutioDeadLetterQueueProviderConfigurerModule(
             JoutioAxonDlqProperties properties,
-            List<String> instanceScopedGroups,
             EventProcessorProperties axonProperties,
             Function<String, Function<Configuration, SequencedDeadLetterQueue<EventMessage<?>>>> provider) {
         super(axonProperties, provider);
         this.properties = properties;
-        this.instanceScopedGroups = instanceScopedGroups;
         this.provider = provider;
     }
 
     @Override
     public void configureModule(Configurer configurer) {
         configurer.eventProcessing().registerDeadLetterQueueProvider(
-                processingGroup -> isDlqEnabled(processingGroup, properties, instanceScopedGroups)
+                processingGroup -> isDlqEnabled(processingGroup, properties)
                         ? provider.apply(processingGroup)
                         : null);
         configurer.eventProcessing().registerDefaultDeadLetterPolicy(configuration -> DeadLetterAttempts.policy());
@@ -60,13 +56,10 @@ public class JoutioDeadLetterQueueProviderConfigurerModule extends DeadLetterQue
      *     <li>DLQ globale désactivée → non ;</li>
      *     <li>groupe dans {@code excluded-groups} → non ;</li>
      *     <li>nom contenant un point (FQCN de saga) → non ;</li>
-     *     <li>groupe instance-scopé (ou suffixé par un id d'instance) → non ;</li>
      *     <li>sinon → oui.</li>
      * </ul>
      */
-    public static boolean isDlqEnabled(String processingGroup,
-                                       JoutioAxonDlqProperties properties,
-                                       List<String> instanceScopedGroups) {
+    public static boolean isDlqEnabled(String processingGroup, JoutioAxonDlqProperties properties) {
         if (!Boolean.TRUE.equals(properties.enabled())) {
             return false;
         }
@@ -78,11 +71,6 @@ public class JoutioDeadLetterQueueProviderConfigurerModule extends DeadLetterQue
         }
         if (processingGroup.indexOf('.') >= 0) {
             return false;
-        }
-        for (String baseGroup : instanceScopedGroups) {
-            if (processingGroup.equals(baseGroup) || processingGroup.startsWith(baseGroup + "-")) {
-                return false;
-            }
         }
         return true;
     }

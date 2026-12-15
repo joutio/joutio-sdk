@@ -8,14 +8,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class JoutioDeadLetterQueueProviderConfigurerModuleTest {
 
-    private static final List<String> INSTANCE_SCOPED = List.of("notification-ws", "presence-notification");
 
     @Test
     void dlqIsEnabledByDefaultForKebabCaseGroups() {
         JoutioAxonDlqProperties properties = new JoutioAxonDlqProperties(null, null, null, null, null);
 
         assertThat(JoutioDeadLetterQueueProviderConfigurerModule.isDlqEnabled(
-                "game-projection", properties, INSTANCE_SCOPED)).isTrue();
+                "game-projection", properties)).isTrue();
     }
 
     @Test
@@ -23,7 +22,7 @@ class JoutioDeadLetterQueueProviderConfigurerModuleTest {
         JoutioAxonDlqProperties properties = new JoutioAxonDlqProperties(false, null, null, null, null);
 
         assertThat(JoutioDeadLetterQueueProviderConfigurerModule.isDlqEnabled(
-                "game-projection", properties, INSTANCE_SCOPED)).isFalse();
+                "game-projection", properties)).isFalse();
     }
 
     @Test
@@ -32,9 +31,9 @@ class JoutioDeadLetterQueueProviderConfigurerModuleTest {
                 new JoutioAxonDlqProperties(true, List.of("game-projection"), null, null, null);
 
         assertThat(JoutioDeadLetterQueueProviderConfigurerModule.isDlqEnabled(
-                "game-projection", properties, INSTANCE_SCOPED)).isFalse();
+                "game-projection", properties)).isFalse();
         assertThat(JoutioDeadLetterQueueProviderConfigurerModule.isDlqEnabled(
-                "room-projection", properties, INSTANCE_SCOPED)).isTrue();
+                "room-projection", properties)).isTrue();
     }
 
     @Test
@@ -42,19 +41,7 @@ class JoutioDeadLetterQueueProviderConfigurerModuleTest {
         JoutioAxonDlqProperties properties = new JoutioAxonDlqProperties(null, null, null, null, null);
 
         assertThat(JoutioDeadLetterQueueProviderConfigurerModule.isDlqEnabled(
-                "com.joutio.game.GameFlowSaga", properties, INSTANCE_SCOPED)).isFalse();
-    }
-
-    @Test
-    void dlqIsDisabledForInstanceScopedGroups() {
-        JoutioAxonDlqProperties properties = new JoutioAxonDlqProperties(null, null, null, null, null);
-
-        assertThat(JoutioDeadLetterQueueProviderConfigurerModule.isDlqEnabled(
-                "notification-ws", properties, INSTANCE_SCOPED)).isFalse();
-        assertThat(JoutioDeadLetterQueueProviderConfigurerModule.isDlqEnabled(
-                "notification-ws-bff-7c9d4f", properties, INSTANCE_SCOPED)).isFalse();
-        assertThat(JoutioDeadLetterQueueProviderConfigurerModule.isDlqEnabled(
-                "notification-push", properties, INSTANCE_SCOPED)).isTrue();
+                "com.joutio.game.GameFlowSaga", properties)).isFalse();
     }
 
     @Test
@@ -62,6 +49,6 @@ class JoutioDeadLetterQueueProviderConfigurerModuleTest {
         JoutioAxonDlqProperties properties = new JoutioAxonDlqProperties(null, null, null, null, null);
 
         assertThat(JoutioDeadLetterQueueProviderConfigurerModule.isDlqEnabled(
-                " ", properties, INSTANCE_SCOPED)).isFalse();
+                " ", properties)).isFalse();
     }
 }

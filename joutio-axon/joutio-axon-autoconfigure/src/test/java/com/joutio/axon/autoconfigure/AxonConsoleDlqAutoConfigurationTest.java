@@ -14,7 +14,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -42,9 +41,7 @@ class AxonConsoleDlqAutoConfigurationTest {
             .withBean(EntityManagerFactory.class, () -> mock(EntityManagerFactory.class))
             .withBean(EntityManagerProvider.class, () -> mock(EntityManagerProvider.class))
             .withBean(TransactionManager.class, () -> mock(TransactionManager.class))
-            .withBean(EventProcessorProperties.class, EventProcessorProperties::new)
-            .withBean(InstanceScopedProcessingGroupsProperties.class,
-                    () -> new InstanceScopedProcessingGroupsProperties(List.of(), null));
+            .withBean(EventProcessorProperties.class, EventProcessorProperties::new);
 
     @Test
     void replacesTheAxonNoOpDlqModule() {
@@ -62,8 +59,6 @@ class AxonConsoleDlqAutoConfigurationTest {
                 .withBean(EntityManagerProvider.class, () -> mock(EntityManagerProvider.class))
                 .withBean(TransactionManager.class, () -> mock(TransactionManager.class))
                 .withBean(EventProcessorProperties.class, EventProcessorProperties::new)
-                .withBean(InstanceScopedProcessingGroupsProperties.class,
-                        () -> new InstanceScopedProcessingGroupsProperties(List.of(), null))
                 .run(context -> assertThat(context)
                         .doesNotHaveBean(DeadLetterQueueProviderConfigurerModule.class));
     }
@@ -79,8 +74,6 @@ class AxonConsoleDlqAutoConfigurationTest {
                 .withBean(EntityManagerProvider.class, () -> mock(EntityManagerProvider.class))
                 .withBean(TransactionManager.class, () -> mock(TransactionManager.class))
                 .withBean(EventProcessorProperties.class, EventProcessorProperties::new)
-                .withBean(InstanceScopedProcessingGroupsProperties.class,
-                        () -> new InstanceScopedProcessingGroupsProperties(List.of(), null))
                 .run(context -> assertThat(context)
                         .hasSingleBean(DeadLetterQueueProviderConfigurerModule.class)
                         .getBean(DeadLetterQueueProviderConfigurerModule.class)

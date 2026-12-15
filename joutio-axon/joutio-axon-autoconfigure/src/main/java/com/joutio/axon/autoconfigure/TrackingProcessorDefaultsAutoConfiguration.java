@@ -22,8 +22,7 @@ import java.util.stream.Collectors;
  *
  * <p>Enregistre la configuration par défaut de tous les processors, et une configuration par nom
  * pour chaque groupe de saga non segmenté (token initial en tête, cf. {@link TrackingProcessorDefaults}).
- * Les groupes segmentés reçoivent les mêmes réglages dans leur propre autoconfiguration ; les groupes
- * instance-scopés sont des subscribing processors, sans token ni ces réglages.</p>
+ * Les groupes segmentés reçoivent les mêmes réglages dans leur propre autoconfiguration.</p>
  */
 @AutoConfiguration
 @EnableConfigurationProperties({
