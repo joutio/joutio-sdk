@@ -1,3 +1,13 @@
+## [0.7.0](https://github.com/joutio/joutio-sdk/compare/v0.6.0...v0.7.0) (2026-12-15)
+
+### ⚠ BREAKING CHANGES
+
+* **axon:** joutio.axon.instance-scoped-groups and joutio.axon.instance-id are gone.
+
+### Features
+
+* **axon:** remove instance-scoped processing groups ([49f1902](https://github.com/joutio/joutio-sdk/commit/49f1902bec187c4983335951c86b6a761ae5446c))
+
 ## [0.6.0](https://github.com/joutio/joutio-sdk/compare/v0.5.2...v0.6.0) (2026-12-14)
 
 ### Features
