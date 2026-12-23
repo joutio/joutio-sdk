@@ -34,6 +34,17 @@ public interface SearchValidationProblems {
         }
     }
 
+    class InvalidValueProblem extends SearchValidationProblem {
+        public InvalidValueProblem(String fieldKey, Object value) {
+            super(
+                    "urn:joutio:search:invalidValue",
+                    "Invalid filter value",
+                    "The value '" + value + "' is not valid for field '" + fieldKey + "'",
+                    Map.of("field", fieldKey, "value", String.valueOf(value))
+            );
+        }
+    }
+
     class MissingValueProblem extends SearchValidationProblem {
         public MissingValueProblem(String fieldKey, FilterOperator operator, String missingField) {
             super(
@@ -44,5 +55,15 @@ public interface SearchValidationProblems {
             );
         }
     }
-}
 
+    class NoTextFieldProblem extends SearchValidationProblem {
+        public NoTextFieldProblem() {
+            super(
+                    "urn:joutio:search:noTextField",
+                    "Text search not supported",
+                    "This search declares no text field: a query cannot be applied",
+                    Map.of()
+            );
+        }
+    }
+}

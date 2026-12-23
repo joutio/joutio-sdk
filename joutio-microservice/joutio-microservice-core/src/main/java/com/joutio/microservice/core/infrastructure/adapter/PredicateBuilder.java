@@ -6,6 +6,7 @@ import com.joutio.microservice.core.domain.model.search.SearchableField;
 import com.joutio.microservice.core.domain.model.search.FieldType;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 
@@ -42,16 +43,18 @@ public interface PredicateBuilder {
     class EqualsPredicateBuilder implements PredicateBuilder {
         @Override
         public <T> Predicate build(Root<T> root, CriteriaBuilder cb, Predicate predicate, SearchableField field, FilterRequest filter) {
-            Object value = ValueResolver.resolve(filter.value(), field.type());
-            return cb.and(predicate, cb.equal(root.get(field.key()), value));
+            Path<Object> attribute = root.get(field.key());
+            Object value = AttributeValues.of(attribute, field.key(), ValueResolver.resolve(filter.value(), field.type()));
+            return cb.and(predicate, cb.equal(attribute, value));
         }
     }
 
     class NotEqualsPredicateBuilder implements PredicateBuilder {
         @Override
         public <T> Predicate build(Root<T> root, CriteriaBuilder cb, Predicate predicate, SearchableField field, FilterRequest filter) {
-            Object value = ValueResolver.resolve(filter.value(), field.type());
-            return cb.and(predicate, cb.notEqual(root.get(field.key()), value));
+            Path<Object> attribute = root.get(field.key());
+            Object value = AttributeValues.of(attribute, field.key(), ValueResolver.resolve(filter.value(), field.type()));
+            return cb.and(predicate, cb.notEqual(attribute, value));
         }
     }
 
@@ -134,16 +137,20 @@ public interface PredicateBuilder {
     class InPredicateBuilder implements PredicateBuilder {
         @Override
         public <T> Predicate build(Root<T> root, CriteriaBuilder cb, Predicate predicate, SearchableField field, FilterRequest filter) {
-            List<Object> values = ValueResolver.resolveAll(filter.values(), field.type());
-            return cb.and(predicate, root.get(field.key()).in(values));
+            Path<Object> attribute = root.get(field.key());
+            List<Object> values = AttributeValues.all(attribute, field.key(),
+                    ValueResolver.resolveAll(filter.values(), field.type()));
+            return cb.and(predicate, attribute.in(values));
         }
     }
 
     class NotInPredicateBuilder implements PredicateBuilder {
         @Override
         public <T> Predicate build(Root<T> root, CriteriaBuilder cb, Predicate predicate, SearchableField field, FilterRequest filter) {
-            List<Object> values = ValueResolver.resolveAll(filter.values(), field.type());
-            return cb.and(predicate, cb.not(root.get(field.key()).in(values)));
+            Path<Object> attribute = root.get(field.key());
+            List<Object> values = AttributeValues.all(attribute, field.key(),
+                    ValueResolver.resolveAll(filter.values(), field.type()));
+            return cb.and(predicate, cb.not(attribute.in(values)));
         }
     }
 

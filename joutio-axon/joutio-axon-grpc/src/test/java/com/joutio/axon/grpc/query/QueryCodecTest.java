@@ -1,11 +1,9 @@
 package com.joutio.axon.grpc.query;
 
-import com.google.protobuf.ByteString;
 import com.joutio.axon.grpc.BusSerializer;
 import com.joutio.axon.grpc.GrpcEndpoint;
 import com.joutio.axon.grpc.GrpcTestCluster;
 import com.joutio.axon.grpc.LocalMember;
-import com.joutio.microservice.core.domain.model.event.EventEnvelope;
 import com.joutio.microservice.core.infrastructure.axon.QueryResponseTypes;
 import com.joutio.microservice.core.infrastructure.in.api.response.SearchResponse;
 import io.axoniq.axonserver.grpc.query.QueryResponse;
@@ -18,28 +16,22 @@ import org.axonframework.queryhandling.SubscriptionQueryUpdateMessage;
 import org.axonframework.queryhandling.QueryExecutionException;
 import org.axonframework.queryhandling.QueryMessage;
 import org.axonframework.queryhandling.QueryResponseMessage;
-import org.axonframework.serialization.SerializationException;
 import org.junit.jupiter.api.Test;
 
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Verrouille la forme des réponses sur le fil : un {@code Optional} reste un {@code Optional} (vide compris), une liste
- * d'{@link EventEnvelope} garde le type concret de chaque payload, et un {@code Problem} métier (détails d'une
- * {@link QueryExecutionException}) traverse intact.
+ * garde le type de ses éléments, et un {@code Problem} métier (détails d'une {@link QueryExecutionException}) traverse
+ * intact.
  */
 class QueryCodecTest {
 
     record Rank(String userId, int rank) {
-    }
-
-    record SampleEvent(String gameId, int score) {
     }
 
     record GetRank(String userId) {
@@ -83,43 +75,12 @@ class QueryCodecTest {
     }
 
     @Test
-    void event_envelope_payload_type_survives_the_wire() {
-        Instant occurredAt = Instant.parse("2026-09-27T10:00:00Z");
-        EventEnvelope envelope = EventEnvelope.of("game-1", 3, occurredAt, new SampleEvent("game-1", 120));
+    void list_element_type_survives_the_wire() {
+        ResponseType<List<Rank>> type = QueryResponseTypes.multipleInstancesOf(Rank.class);
 
-        Object payload = exchange(new GenericQueryResponseMessage<>(List.of(envelope)), envelopes()).getPayload();
+        Object payload = exchange(new GenericQueryResponseMessage<>(List.of(new Rank("u", 3))), type).getPayload();
 
-        assertThat(payload).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.LIST).singleElement()
-                .isInstanceOfSatisfying(EventEnvelope.class, restored -> {
-                    assertThat(restored.aggregateId()).isEqualTo("game-1");
-                    assertThat(restored.sequenceNumber()).isEqualTo(3);
-                    assertThat(restored.timestamp()).isEqualTo(occurredAt);
-                    assertThat(restored.eventType()).isEqualTo(SampleEvent.class.getName());
-                    assertThat(restored.payload()).isEqualTo(new SampleEvent("game-1", 120));
-                });
-    }
-
-    @Test
-    void event_envelope_without_payload_survives_the_wire() {
-        EventEnvelope envelope = EventEnvelope.of("game-1", 1, Instant.now(), null);
-
-        Object payload = exchange(new GenericQueryResponseMessage<>(List.of(envelope)), envelopes()).getPayload();
-
-        assertThat(payload).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.LIST).singleElement()
-                .isInstanceOfSatisfying(EventEnvelope.class, restored -> {
-                    assertThat(restored.eventType()).isNull();
-                    assertThat(restored.payload()).isNull();
-                });
-    }
-
-    @Test
-    void event_envelope_payload_outside_the_allowlist_is_rejected() {
-        EventEnvelope envelope = EventEnvelope.of("game-1", 1, Instant.now(), "not-a-joutio-type");
-
-        QueryResponseMessage<List<EventEnvelope>> back =
-                exchange(new GenericQueryResponseMessage<>(List.of(envelope)), envelopes());
-
-        assertThatThrownBy(back::getPayload).isInstanceOf(SerializationException.class);
+        assertThat(payload).isEqualTo(List.of(new Rank("u", 3)));
     }
 
     @Test
@@ -138,21 +99,6 @@ class QueryCodecTest {
         });
     }
 
-    /** Le JSON reçu est relayé octet pour octet : un espace réécrit par une désérialisation aurait disparu. */
-    @Test
-    void received_payload_is_relayed_as_received_without_binding_it() {
-        ResponseType<Rank> type = ResponseTypes.instanceOf(Rank.class);
-        QueryResponse sent = codec.serializeResponse(new GenericQueryResponseMessage<>(new Rank("u", 7)), type, "q");
-        QueryResponse wire = sent.toBuilder()
-                .setPayload(sent.getPayload().toBuilder().setData(ByteString.copyFromUtf8("{\"userId\": \"u\", \"rank\": 7}")))
-                .build();
-
-        QueryResponseMessage<Rank> back = codec.deserializeResponse(wire, type);
-
-        assertThat(BUS.payloadJson(back)).isEqualTo("{\"userId\": \"u\", \"rank\": 7}");
-        assertThat(back.getPayload()).isEqualTo(new Rank("u", 7));
-    }
-
     @Test
     void absent_response_has_no_json() {
         ResponseType<Rank> type = ResponseTypes.instanceOf(Rank.class);
@@ -161,24 +107,16 @@ class QueryCodecTest {
 
         QueryResponseMessage<Rank> back = codec.deserializeResponse(wire, type);
 
-        assertThat(BUS.payloadJson(back)).isNull();
         assertThat(back.getPayload()).isNull();
     }
 
     @Test
-    void received_update_is_relayed_as_received() {
+    void received_update_is_read_back() {
         SubscriptionQueryUpdateMessage<?> update = GenericSubscriptionQueryUpdateMessage.asUpdateMessage(new Rank("u", 8));
 
         SubscriptionQueryUpdateMessage<Rank> back = codec.deserializeUpdate(codec.serializeUpdate(update));
 
-        assertThat(BUS.payloadJson(back)).isEqualTo("{\"userId\":\"u\",\"rank\":8}");
         assertThat(back.getPayload()).isEqualTo(new Rank("u", 8));
-    }
-
-    @Test
-    void local_payload_is_serialized_once() {
-        assertThat(BUS.payloadJson(new GenericQueryResponseMessage<>(new Rank("u", 9))))
-                .isEqualTo("{\"userId\":\"u\",\"rank\":9}");
     }
 
     @Test
@@ -195,11 +133,5 @@ class QueryCodecTest {
     private <R> QueryResponseMessage<R> exchange(QueryResponseMessage<?> response, ResponseType<R> type) {
         QueryResponse wire = codec.serializeResponse(response, type, "q");
         return codec.deserializeResponse(wire, type);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static ResponseType<List<EventEnvelope>> envelopes() {
-        return (ResponseType<List<EventEnvelope>>) (ResponseType<?>)
-                QueryResponseTypes.multipleInstancesOf(EventEnvelope.class);
     }
 }

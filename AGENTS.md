@@ -18,7 +18,7 @@ Package racine `com.joutio`. Une release publie tous les modules à la même ver
 | `joutio-microservice-autoconfigure` | auto-configurations Spring |
 | `joutio-microservice-starter` | point d'entrée des `*-infrastructure` (autoconfigure + `joutio-axon-starter`) |
 | `joutio-axon-{starter,autoconfigure,deadline}` | Axon distribué : auto-configurations, transport Kafka, deadlines |
-| `joutio-axon-grpc` | bus gRPC entre pods ([axon](../../docs/backend/axon.md#bus-grpc-entre-pods)) : serveur du pod, canaux vers les pairs, membership (`joutio.membership.MembershipService`, proto dans `src/main/protobuf`), sécurité M2M (jetons vérifiés gardés jusqu'à expiration), bus de commandes (`DistributedCommandBus` d'Axon sur `GrpcCommandRouter` et `GrpcCommandBusConnector`, `CommandGrpcService` côté pod cible, `CommandCodec`), bus de requêtes (`GrpcDistributedQueryBus` côté dispatcher, `QueryGrpcService` côté fournisseur, `QueryCodec` et codec `EventEnvelopeModule`), `BusSerializer` : sérialiseur du bus, et JSON d'un payload reçu sans le désérialiser (`Message#serializePayload` d'Axon, pour le relais du BFF) |
+| `joutio-axon-grpc` | bus gRPC entre pods ([axon](../../docs/backend/axon.md#bus-grpc-entre-pods)) : serveur du pod, canaux vers les pairs, membership (`joutio.membership.MembershipService`, proto dans `src/main/protobuf`), sécurité M2M (jetons vérifiés gardés jusqu'à expiration), bus de commandes (`DistributedCommandBus` d'Axon sur `GrpcCommandRouter` et `GrpcCommandBusConnector`, `CommandGrpcService` côté pod cible, `CommandCodec`), bus de requêtes (`GrpcDistributedQueryBus` côté dispatcher, `QueryGrpcService` côté fournisseur, `QueryCodec`), `BusSerializer` : sérialiseur partagé des codecs du bus |
 | `joutio-axon-test` | `JoutioAxonMatchers` pour `AggregateTestFixture`, `JoutioArchitectureRules` (règles ArchUnit de l'ADR 0004) |
 
 Les services déclarent `joutio-microservice-core` (domain) et `joutio-microservice-starter`
@@ -27,23 +27,32 @@ Les services déclarent `joutio-microservice-core` (domain) et `joutio-microserv
 ## Contenu de `microservice-core`
 
 - `BaseProblem`, `ProblemCategory` et les problèmes génériques (`SearchableProblems`,
-  `LanguageProblems`…).
+  `LanguageProblems`…). Statut HTTP d'une catégorie : `ProblemHttpStatus` (autoconfigure), seule table, utilisée par
+  `GlobalExceptionHandler` et par le BFF : `VALIDATION`, `BUSINESS_INVALID_COMMAND` → 400, `PERMISSION` → 403,
+  `BUSINESS_RESOURCE_MISSING` → 404, `BUSINESS_CONFLICT` → 409, `BUSINESS_QUOTA_EXCEEDED` → 429, `BUSINESS_AGGREGATE`,
+  `TECHNICAL` → 500.
 - `JoutioConstants` : identité du compte système (bot) `SYSTEM_USER_ID`, `SYSTEM_USER_EMAIL`,
   `SYSTEM_USER_NAME`.
-- `Language` (`fr`/`en`, ISO 639-1, désérialisation stricte).
-- `@AggregatePort` (`domain.port`) : port secondaire qu'un handler de commande d'agrégat peut recevoir en paramètre
+- `Language` (`fr`/`en`, ISO 639-1, désérialisation stricte) : lue par son code en JSON (`@JsonCreator`) comme en
+  variable de chemin ou paramètre (`LanguageConverter`, autoconfigure) ; un code inconnu lève
+  `UnsupportedLanguageProblem` (400).
+- `@AggregatePort` (`application.port`) : port secondaire qu'un handler de commande d'agrégat peut recevoir en paramètre
   (injecté par Axon), interne au service et synchrone ; `JoutioArchitectureRules.aggregatesDoNoIo` refuse tout autre
   port, et tout port dans l'état d'un agrégat.
-- `org.jspecify:jspecify` (version dans `joutio-parent`) : `@Nullable` des contrats `*-domain`, lu par l'OpenAPI du
-  catalogue du BFF (un champ non annoté y est requis et non nul).
+- `org.jspecify:jspecify` (version dans `joutio-parent`) : `@Nullable` des contrats `*-domain`, lu par les contrats
+  OpenAPI du BFF (un champ non annoté y est requis et non nul).
 - Recherche : `SearchRequest`, `FilterRequest`, `SortRequest`, `PageRequest` → `SearchResponse<T>`
-  (REST et bus), `@Searchable`, `FieldType`, `FilterOperator`.
-- `EventEnvelope` (`domain.model.event`) : `aggregateId`, `sequenceNumber`, `timestamp`, `eventType`, `payload`. Le codec
-  `EventEnvelopeModule` (`joutio-axon-grpc`) ne sert qu'au sérialiseur du bus de requêtes et n'accepte que des
-  types `com.joutio.` (fail-closed).
+  (REST et bus), `@Searchable`, `FieldType`, `FilterOperator`. `SearchRequest.query` : saisie libre, coupée en mots
+  normalisés (`TextQuery` : sans accents, minuscules) ; chaque mot doit être contenu dans au moins un champ
+  `@Searchable(text = true)` (chaîne, stockée sous la forme `TextQuery.normalize`), dans n'importe quel ordre, sans
+  score de pertinence ; une saisie sur une entité sans champ texte lève `NoTextFieldProblem`. `SearchRequest.of`
+  construit une recherche sans saisie ; un adaptateur qui restreint la requête reçue garde sa saisie. `JpaSearchAdapter` prend un tri par défaut, appliqué
+  quand la requête n'en demande aucun, paginée ou non ; un filtre d'égalité ou de liste sur un attribut enum convertit
+  sa valeur par le `ConversionService` de Spring (`AttributeValues`), une valeur inconnue lève
+  `SearchValidationProblems.InvalidValueProblem`.
 - `QueryResponseTypes` : seule fabrique des `ResponseType` (`instanceOf`, `optionalInstanceOf`,
-  `multipleInstancesOf`, `searchResponseOf`). `multipleInstancesOf` règle le cas
-  `List<EventEnvelope>` qu'Axon ne résout pas. Le bus gRPC relit le contenu d'une `SearchResponse` dans le type de
+  `multipleInstancesOf`, `searchResponseOf`). `multipleInstancesOf` garde le type des
+  éléments d'une liste, qu'Axon ne résout pas. Le bus gRPC relit le contenu d'une `SearchResponse` dans le type de
   `searchResponseOf` (`QueryCodec`) : l'appelant reçoit des records, jamais des maps.
 - `SecurityHelper` (autoconfigure) : `getUserId()`, `getPrincipal()`… dans les contrôleurs
   seulement.
@@ -54,7 +63,8 @@ Les services déclarent `joutio-microservice-core` (domain) et `joutio-microserv
 |---|---|---|
 | `ResourceServerAutoConfiguration` | `microservice.resource-server.enabled` | JWT (issuer + JWK) ; client M2M `server-client` et son `RestTemplate` (agent console) |
 | `WebSocketAutoConfiguration` | `microservice.websocket.*` | STOMP/SockJS, JWT au `CONNECT`, heartbeats 10 s |
-| `CorsAutoConfiguration`, `SwaggerAutoConfiguration`, `ActuatorAutoConfiguration`, `ExceptionAutoConfiguration` | `microservice.*.enabled` | CORS, OpenAPI, Actuator, handler RFC 7807 + intercepteurs Axon |
+| `CorsAutoConfiguration`, `SwaggerAutoConfiguration`, `ActuatorAutoConfiguration`, `ExceptionAutoConfiguration` | `microservice.*.enabled` | CORS, OpenAPI, Actuator, handler RFC 7807 + intercepteurs Axon. `GlobalExceptionHandler` : un `BaseProblem` présent dans la chaîne de causes (levé directement, remonté par le bus, levé par une conversion de paramètre) répond au statut de sa catégorie ; un paramètre non convertible sans problème → 400 `invalid-request-parameter` ; un refus (4xx) se journalise en avertissement, une panne (5xx) en erreur |
+| `WebConversionAutoConfiguration` | — | conversions des types du SDK dans les requêtes web (`LanguageConverter`) ; déclarée aussi pour les tranches `@WebMvcTest` (`AutoConfigureWebMvc.imports`) |
 | `JMoleculesJacksonAutoConfiguration` | — | `JoutioJMoleculesModule` : value objects et identifiants à un attribut écrits et lus comme cet attribut (REST, bus, event store), y compris un attribut `@Nullable` lu depuis `null` ; remplace le module de jmolecules-jackson |
 | `ObservabilityAutoConfiguration` + `ObservabilityEnvironmentPostProcessor` | `microservice.observability.*` | Prometheus, tags `application`/`environment`/`version`, logs JSON ECS, tracing OTLP (désactivé par défaut) |
 | `AxonDistributed*AutoConfiguration` | `axon.kafka.*`, `axon.eventstore.*` (défauts du SDK) | transport Kafka, tracing et métriques Axon (bus, processors, segments réclamés, consumers Kafka de la source via `MeteredConsumerFactory`) |
@@ -64,7 +74,7 @@ Les services déclarent `joutio-microservice-core` (domain) et `joutio-microserv
 | `TrackingProcessorDefaultsAutoConfiguration` | `joutio.axon.event-availability-timeout` (15 s), `axon.eventhandling.tokenstore.claim-timeout` (30 s, défaut du SDK) | réglages communs de tous les tracking processors ; token initial en tête pour les groupes `@Saga` |
 | `SegmentedProcessingGroupsAutoConfiguration` + `SegmentRebalancer` | `joutio.axon.processors.<groupe>.segments`, `joutio.axon.rebalance-interval` (30 s) | groupe global segmenté, un thread par segment ; répartition des segments entre répliques découvertes ; métriques `joutio.axon.rebalancer.*` |
 | `AxonConsole*AutoConfiguration` | `joutio.axon.console.*`, `joutio.axon.dlq.*` | DLQ et nombre d'essais, état des processors, lag, claims, API interne, agent vers `joutio-console` |
-| `AxonDistributedDeadlineAutoConfiguration` | `joutio.axon.deadline.threads` (4) | deadlines < 5 min en mémoire sur un pool de threads (Axon n'en prend qu'un), au-delà db-scheduler (`CombinedDeadlineManager`) ; timer `joutio.axon.deadline.delay{deadline}` (retard réel − prévu) |
+| `AxonDistributedDeadlineAutoConfiguration` | `joutio.axon.deadline.threads` (4) | deadlines < 5 min en mémoire sur un pool de threads (Axon n'en prend qu'un), au-delà db-scheduler (`CombinedDeadlineManager`, qui ne lit jamais la portée : un agrégat peut poser une échéance dans son constructeur, Axon ne résout son identifiant qu'à l'enregistrement) ; timer `joutio.axon.deadline.delay{deadline}` (retard réel − prévu) |
 | `AxonEventStoreErasureService` | — | effacement RGPD dans l'event store (payloads `bytea`, testé sur le vrai schéma) |
 | `ByteaPostgreSQLDialect` | `spring.jpa.properties.hibernate.dialect` (défaut du SDK) | `@Lob byte[]` des entités Axon en `bytea` (schéma `V0`), pas en large objects |
 
@@ -174,8 +184,8 @@ Release par `lib-release.yml`. Une évolution du SDK suit la chaîne :
   `Map` enveloppée (`QuestionContents`, `TopicTeam`…) échoue (clé nulle). `JoutioJMoleculesModule` corrige les deux sens ;
   son auto-configuration retire le bean `jMoleculesModule`. Un attribut `@Nullable` (record) s'écrit `null` et se relit en value object (`LeaderboardPeriod.allTime()`), jamais en `null`. Un test de contrat JSON d'un service enregistre
   `JoutioJMoleculesModule`, jamais `JMoleculesModule`.
-- Un compteur métier passe par un port du domaine (ex. `GameMetricsPort`), implémenté en
-  infrastructure avec `MeterRegistry`. Jamais de Micrometer dans `domain/`.
+- Un compteur métier vit dans le module d'infrastructure du service, là où le fait est observé (projection ou saga
+  avec `MeterRegistry`, ex. `ChallengeMetrics` de matchmaking). Jamais de Micrometer dans `domain/`.
 - **Version de Spring Boot** : seule celle du parent `spring-boot-starter-parent` compte. Le `dependencyManagement`
   hérité prime sur un BOM importé : un import `spring-boot-dependencies` d'une autre version est ignoré (les services
   sont restés en 3.5.14 jusqu'au 2026-11-20). Spring Boot 3.5 n'ayant plus de patch, les correctifs de sécurité

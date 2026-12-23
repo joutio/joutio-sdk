@@ -67,7 +67,10 @@ public class AnnotationSearchableEntity implements SearchableEntity {
         String key = field.getName();
         String alias = annotation.alias().isBlank() ? key : annotation.alias();
         FieldType type = annotation.type();
-        return new SearchableField(key, alias, type, false);
+        if (annotation.text() && type != FieldType.STRING) {
+            throw new SearchableProblems.TextFieldNotStringProblem(field.getDeclaringClass(), key, type);
+        }
+        return new SearchableField(key, alias, type, false, annotation.text());
     }
 
     @Override

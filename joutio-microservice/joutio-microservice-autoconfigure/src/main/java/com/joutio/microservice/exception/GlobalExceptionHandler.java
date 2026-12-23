@@ -10,6 +10,7 @@ import org.axonframework.messaging.HandlerExecutionException;
 import org.axonframework.queryhandling.QueryExecutionException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.HashMap;
@@ -31,9 +33,12 @@ import java.util.Optional;
  * <p>
  * Fournit des réponses d'erreur uniformes selon RFC 7807 (Problem Details for HTTP APIs).
  * <p>
- * Gère les types d'exceptions suivants:
- * - CommandExecutionException: Exceptions des commandes Axon (transformées depuis CommandExecutionProblem)
+ * Un {@link BaseProblem} présent dans la chaîne de causes donne toujours la réponse, au statut de sa catégorie
+ * ({@link ProblemHttpStatus}) : levé directement, remonté par le bus Axon ou levé par une conversion de paramètre
+ * ({@code Language.fromCode}). Sinon :
+ * - CommandExecutionException, QueryExecutionException : détails structurés transportés, à défaut 500
  * - MethodArgumentNotValidException: Erreurs de validation Bean Validation
+ * - MethodArgumentTypeMismatchException : paramètre ou variable de chemin non convertible (400)
  * - IllegalArgumentException: Arguments invalides
  * - ServletRequestBindingException: paramètre de requête ou en-tête obligatoire absent (400)
  * - NoResourceFoundException: Ressources statiques inexistantes (404, sans log d'erreur)
@@ -133,6 +138,29 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Paramètre de requête ou variable de chemin non convertible : le problème levé par la conversion s'il y en a un
+     * (langue inconnue…), sinon une erreur du client (400).
+     */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ExceptionResponse> handleMethodArgumentTypeMismatchException(
+            MethodArgumentTypeMismatchException ex,
+            HttpServletRequest request) {
+        return findBaseProblem(ex)
+                .map(problem -> problemResponse(problem, request))
+                .orElseGet(() -> {
+                    logger.warn("Bad request parameter '{}': {}", ex.getName(), ex.getMessage());
+                    return buildResponse(new ExceptionResponse(
+                            "invalid-request-parameter",
+                            ProblemCategory.VALIDATION,
+                            "Paramètre Invalide",
+                            "Valeur invalide pour '" + ex.getName() + "'",
+                            HttpStatus.BAD_REQUEST.value(),
+                            request.getRequestURI()
+                    ), HttpStatus.BAD_REQUEST);
+                });
+    }
+
+    /**
      * Paramètre de requête, en-tête ou variable obligatoire absent : erreur du client (400),
      * pas une erreur serveur.
      */
@@ -178,19 +206,24 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * Gère toutes les exceptions non gérées
+     * Toute autre exception : le {@link BaseProblem} de sa chaîne de causes s'il y en a un (levé directement par un
+     * contrôleur, ou enveloppé), sinon une erreur interne (500).
      */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ExceptionResponse> handleGlobalException(
             Exception ex,
-            WebRequest request) {
+            HttpServletRequest request) {
+        Optional<BaseProblem> problem = findBaseProblem(ex);
+        if (problem.isPresent()) {
+            return problemResponse(problem.get(), request);
+        }
         ExceptionResponse response = new ExceptionResponse(
                 "internal-server-error",
                 ProblemCategory.TECHNICAL,
                 "Erreur Interne du Serveur",
                 ex.getMessage(),
                 HttpStatus.INTERNAL_SERVER_ERROR.value(),
-                request.getDescription(false).replace("uri=", "")
+                request.getRequestURI()
         );
 
         if (properties.logStackTrace()) {
@@ -216,30 +249,9 @@ public class GlobalExceptionHandler {
         // Over the distributed bus, the structured Problem details are lost: Axon only transports the
         // exception type + message + cause chain. Unwrap the cause chain to recover the original
         // BaseProblem and map its category to the right HTTP status (e.g. NOT_FOUND) instead of a 500.
-        Optional<BaseProblem> problemOpt = findBaseProblem(ex);
-        if (problemOpt.isPresent()) {
-            BaseProblem problem = problemOpt.get();
-            HttpStatus httpStatus = statusForCategory(problem.getCategory());
-
-            ExceptionResponse response = new ExceptionResponse(
-                    problem.getType(),
-                    problem.getCategory(),
-                    problem.getTitle(),
-                    problem.getDetail(),
-                    problem.getContext(),
-                    httpStatus.value(),
-                    request.getRequestURI()
-            );
-
-            if (properties.logStackTrace()) {
-                logger.error("handler execution problem: type={}, category={}", problem.getType(),
-                        problem.getCategory(), ex);
-            } else {
-                logger.error("handler execution problem: type={}, category={}, message={}",
-                        problem.getType(), problem.getCategory(), problem.getDetail());
-            }
-
-            return buildResponse(response, httpStatus);
+        Optional<BaseProblem> problem = findBaseProblem(ex);
+        if (problem.isPresent()) {
+            return problemResponse(problem.get(), request);
         }
 
         Optional<Map<String, Object>> detailsOpt = ex.getDetails()
@@ -261,12 +273,7 @@ public class GlobalExceptionHandler {
             HttpStatus httpStatus;
             try {
                 category = ProblemCategory.valueOf(categoryStr);
-                httpStatus = switch (category) {
-                    case BUSINESS_INVALID_COMMAND, VALIDATION -> HttpStatus.BAD_REQUEST;
-                    case PERMISSION -> HttpStatus.FORBIDDEN;
-                    case BUSINESS_AGGREGATE, TECHNICAL -> HttpStatus.INTERNAL_SERVER_ERROR;
-                    case BUSINESS_RESOURCE_MISSING -> HttpStatus.NOT_FOUND;
-                };
+                httpStatus = ProblemHttpStatus.of(category);
             } catch (Exception e) {
                 category = ProblemCategory.TECHNICAL;
                 httpStatus = HttpStatus.INTERNAL_SERVER_ERROR;
@@ -311,6 +318,31 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Réponse d'un {@link BaseProblem} : son contrat, au statut de sa catégorie. Un refus (4xx) se journalise en
+     * avertissement, une panne (5xx) en erreur.
+     */
+    private ResponseEntity<ExceptionResponse> problemResponse(BaseProblem problem, HttpServletRequest request) {
+        HttpStatus httpStatus = statusForCategory(problem.getCategory());
+        Level level = httpStatus.is5xxServerError() ? Level.ERROR : Level.WARN;
+        if (properties.logStackTrace()) {
+            logger.atLevel(level).setCause(problem).log("Problem on {}: type={}, category={}",
+                    request.getRequestURI(), problem.getType(), problem.getCategory());
+        } else {
+            logger.atLevel(level).log("Problem on {}: type={}, category={}, message={}",
+                    request.getRequestURI(), problem.getType(), problem.getCategory(), problem.getDetail());
+        }
+        return buildResponse(new ExceptionResponse(
+                problem.getType(),
+                problem.getCategory(),
+                problem.getTitle(),
+                problem.getDetail(),
+                problem.getContext(),
+                httpStatus.value(),
+                request.getRequestURI()
+        ), httpStatus);
+    }
+
+    /**
      * Reconstruit le {@link BaseProblem} d'origine en parcourant la chaîne de causes. Indispensable
      * pour les exceptions issues du bus distribué, où seuls le type, le message et la cause sont
      * transportés (les détails structurés ne survivent pas).
@@ -333,12 +365,7 @@ public class GlobalExceptionHandler {
         if (category == null) {
             return HttpStatus.INTERNAL_SERVER_ERROR;
         }
-        return switch (category) {
-            case BUSINESS_INVALID_COMMAND, VALIDATION -> HttpStatus.BAD_REQUEST;
-            case PERMISSION -> HttpStatus.FORBIDDEN;
-            case BUSINESS_RESOURCE_MISSING -> HttpStatus.NOT_FOUND;
-            case BUSINESS_AGGREGATE, TECHNICAL -> HttpStatus.INTERNAL_SERVER_ERROR;
-        };
+        return ProblemHttpStatus.of(category);
     }
 
 }

@@ -18,7 +18,8 @@ import java.util.List;
 /**
  * Adaptateur JPA générique pour la recherche dynamique : reçoit un {@link SearchRequest}
  * (DTO de transport), valide les critères, construit la spécification JPA et retourne
- * un {@link SearchResponse} (DTO de transport). Aucun modèle de pagination custom.
+ * un {@link SearchResponse} (DTO de transport). Aucun modèle de pagination custom. Le tri par défaut, s'il est donné,
+ * s'applique quand la requête n'en porte aucun.
  */
 public class JpaSearchAdapter<T> {
 
@@ -26,31 +27,45 @@ public class JpaSearchAdapter<T> {
 
     private final SearchableEntity searchableEntity;
     private final JpaSpecificationExecutor<T> delegate;
+    private final List<SortRequest> defaultSorts;
 
     public JpaSearchAdapter(JpaSpecificationExecutor<T> delegate, SearchableEntity searchableEntity) {
+        this(delegate, searchableEntity, List.of());
+    }
+
+    public JpaSearchAdapter(JpaSpecificationExecutor<T> delegate, SearchableEntity searchableEntity,
+                            List<SortRequest> defaultSorts) {
         this.delegate = delegate;
         this.searchableEntity = searchableEntity;
+        this.defaultSorts = List.copyOf(defaultSorts);
     }
 
     public SearchResponse<T> findAll(SearchRequest request) {
         SearchRequestValidator.validate(searchableEntity, request);
 
         Specification<T> specification = new SearchRequestSpecification<>(request, searchableEntity);
-        Page<T> page = delegate.findAll(specification, toPageable(request));
+        Page<T> page = delegate.findAll(specification, toPageable(request, sortsOf(request)));
 
         return toSearchResponse(page);
     }
 
-    private static Pageable toPageable(SearchRequest request) {
+    private List<SortRequest> sortsOf(SearchRequest request) {
+        if (request == null || request.sorts() == null || request.sorts().isEmpty()) {
+            return defaultSorts;
+        }
+        return request.sorts();
+    }
+
+    private static Pageable toPageable(SearchRequest request, List<SortRequest> sorts) {
         if (request == null || request.page() == null) {
-            return Pageable.unpaged();
+            return Pageable.unpaged(toSort(sorts));
         }
 
         PageRequest page = request.page();
         int number = page.number() == null ? 0 : page.number();
         int size = page.size() == null ? DEFAULT_PAGE_SIZE : page.size();
 
-        return org.springframework.data.domain.PageRequest.of(number, size, toSort(request.sorts()));
+        return org.springframework.data.domain.PageRequest.of(number, size, toSort(sorts));
     }
 
     private static Sort toSort(List<SortRequest> sorts) {

@@ -84,7 +84,7 @@ class GrpcQueryBusTest {
     }
 
     @Test
-    void the_dispatcher_reads_the_provider_json_without_binding_it() throws Exception {
+    void the_dispatcher_reads_the_provider_response() throws Exception {
         pod("game-1", 1, new ScoreHandler(7));
         TestPod bff = pod("bff-1", 9);
         refreshAll();
@@ -92,11 +92,11 @@ class GrpcQueryBusTest {
         QueryResponseMessage<Score> response = bff.queryBus().query(
                 new GenericQueryMessage<>(new GetScore("g"), ResponseTypes.instanceOf(Score.class))).get();
 
-        assertThat(bff.busSerializer().payloadJson(response)).isEqualTo("{\"gameId\":\"g\",\"value\":7}");
+        assertThat(response.getPayload()).isEqualTo(new Score("g", 7));
     }
 
     @Test
-    void a_subscriber_reads_the_initial_result_and_updates_as_json() {
+    void a_subscriber_reads_the_initial_result_and_updates() {
         TestPod game1 = pod("game-1", 1, new ScoreHandler(7));
         TestPod bff = pod("bff-1", 9);
         refreshAll();
@@ -104,14 +104,13 @@ class GrpcQueryBusTest {
         SubscriptionQueryResult<QueryResponseMessage<Score>, SubscriptionQueryUpdateMessage<Score>> result =
                 bff.queryBus().subscriptionQuery(new GenericSubscriptionQueryMessage<>(new GetScore("g"),
                         ResponseTypes.instanceOf(Score.class), ResponseTypes.instanceOf(Score.class)), 8);
-        List<String> updates = new CopyOnWriteArrayList<>();
-        result.updates().subscribe(update -> updates.add(bff.busSerializer().payloadJson(update)));
+        List<Score> updates = new CopyOnWriteArrayList<>();
+        result.updates().subscribe(update -> updates.add(update.getPayload()));
 
-        assertThat(bff.busSerializer().payloadJson(result.initialResult().block(Duration.ofSeconds(2))))
-                .isEqualTo("{\"gameId\":\"g\",\"value\":7}");
+        assertThat(result.initialResult().block(Duration.ofSeconds(2)).getPayload()).isEqualTo(new Score("g", 7));
         emit(game1, new Score("g", 10));
 
-        eventually(() -> assertThat(updates).containsExactly("{\"gameId\":\"g\",\"value\":10}"));
+        eventually(() -> assertThat(updates).containsExactly(new Score("g", 10)));
     }
 
     @Test

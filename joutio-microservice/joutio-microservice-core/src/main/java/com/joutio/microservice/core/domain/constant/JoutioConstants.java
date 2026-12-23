@@ -17,7 +17,7 @@ public interface JoutioConstants {
     String SYSTEM_USER_ID = "0ada9a20-2198-4014-9ed0-57d0cc82fb42";
 
     /** Nom d'affichage du compte système (visible comme adversaire bot). */
-    String SYSTEM_USER_NAME = "QuizMeUp Bot";
+    String SYSTEM_USER_NAME = "Bot";
 
     /** Email du compte système (non connectable : exclu du flux passwordless). */
     String SYSTEM_USER_EMAIL = CONTACT_EMAIL;

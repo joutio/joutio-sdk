@@ -5,6 +5,7 @@ import com.joutio.microservice.core.domain.model.search.FieldType;
 import com.joutio.microservice.core.domain.model.search.FilterOperator;
 import com.joutio.microservice.core.domain.model.search.SearchableEntity;
 import com.joutio.microservice.core.domain.model.search.SearchableField;
+import com.joutio.microservice.core.domain.model.search.TextQuery;
 import com.joutio.microservice.core.infrastructure.in.api.request.FilterRequest;
 import com.joutio.microservice.core.infrastructure.in.api.request.SearchRequest;
 import com.joutio.microservice.core.infrastructure.in.api.request.SortRequest;
@@ -46,8 +47,13 @@ public final class SearchRequestValidator {
      * @throws SearchValidationProblems.UnknownFieldProblem        si un champ référencé n'existe pas
      * @throws SearchValidationProblems.IncompatibleOperatorProblem si un opérateur est incompatible avec le type
      * @throws SearchValidationProblems.MissingValueProblem        si une valeur requise est absente
+     * @throws SearchValidationProblems.NoTextFieldProblem         si une saisie libre vise une entité sans champ texte
      */
     public static void validate(SearchableEntity entity, SearchRequest criteria) {
+        if (!TextQuery.of(criteria.query()).none() && entity.fields().stream().noneMatch(SearchableField::text)) {
+            throw new SearchValidationProblems.NoTextFieldProblem();
+        }
+
         if (criteria.filters() != null) {
             for (FilterRequest filter : criteria.filters()) {
                 validateFilter(entity, filter);

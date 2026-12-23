@@ -1,4 +1,4 @@
-package com.joutio.microservice.core.domain.port;
+package com.joutio.microservice.core.application.port;
 
 import java.lang.annotation.Documented;
 import java.lang.annotation.ElementType;

@@ -48,7 +48,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noFields;
 public final class JoutioArchitectureRules {
 
     /** Le port qu'un handler de commande d'agrégat peut recevoir ({@code joutio-microservice-core}). */
-    private static final String AGGREGATE_PORT = "com.joutio.microservice.core.domain.port.AggregatePort";
+    private static final String AGGREGATE_PORT = "com.joutio.microservice.core.application.port.AggregatePort";
 
     private JoutioArchitectureRules() {
     }
@@ -104,35 +104,40 @@ public final class JoutioArchitectureRules {
 
     /**
      * Types jMolecules : une classe {@code *Aggregate} est une racine {@link AggregateRoot} annotée {@code @Aggregate}, et
-     * réciproquement ; une {@link Entity} vit dans le package de sa racine, sans suffixe {@code Aggregate} ; un
-     * {@link Identifier} est un record ou un enum du domaine. Les annotations DDD de jMolecules ne remplacent pas ces
-     * types.
+     * réciproquement ; racines et entités internes vivent dans l'application du service ({@code application/aggregate},
+     * {@code application/entity}), jamais dans le contrat publié ({@code domain}) ; un {@link Identifier} est un record ou
+     * un enum du domaine. Les annotations DDD de jMolecules ne remplacent pas ces types.
      */
     public static ArchRule aggregateRoots() {
         return CompositeArchRule.of(classes().that().haveSimpleNameEndingWith("Aggregate")
-                        .and().resideInAPackage("..domain.aggregate..")
+                        .and().resideInAPackage("..application.aggregate..")
                         .should().beAssignableTo(AggregateRoot.class)
                         .andShould().beAnnotatedWith(Aggregate.class)
                         .because("seule une racine porte le suffixe Aggregate"))
                 .and(classes().that().areAssignableTo(AggregateRoot.class).and().areNotInterfaces()
                         .should().haveSimpleNameEndingWith("Aggregate")
-                        .andShould().beAnnotatedWith(Aggregate.class))
+                        .andShould().beAnnotatedWith(Aggregate.class)
+                        .andShould().resideInAPackage("com.joutio.*.application.aggregate..")
+                        .because("une racine vit dans application/aggregate : le contrat publié (domain) ne l'expose pas"))
                 .and(classes().that().areAnnotatedWith(Aggregate.class)
                         .should().beAssignableTo(AggregateRoot.class))
                 .and(classes().that().areAssignableTo(Entity.class).and().areNotAssignableTo(AggregateRoot.class)
                         .and().areNotInterfaces()
-                        .should().resideInAPackage("com.joutio.*.domain.entity..")
+                        .should().resideInAPackage("com.joutio.*.application.entity..")
                         .andShould().haveSimpleNameEndingWith("Entity")
-                        .because("une entité du domaine vit dans domain/entity et son nom finit par Entity"))
+                        .because("une entité interne vit dans application/entity et son nom finit par Entity"))
                 .and(classes().that().resideInAPackage("com.joutio.*.domain.identifier..").and().areTopLevelClasses()
                         .should().beAssignableTo(Identifier.class)
                         .because("domain/identifier ne contient que des identifiants"))
-                .and(classes().that().resideInAPackage("com.joutio.*.domain.entity..").and().areTopLevelClasses()
+                .and(classes().that().resideInAPackage("com.joutio.*.application.entity..").and().areTopLevelClasses()
                         .should().beAssignableTo(Entity.class)
-                        .because("domain/entity ne contient que des entités"))
-                .and(classes().that().resideInAPackage("com.joutio.*.domain.aggregate..").and().areTopLevelClasses()
+                        .because("application/entity ne contient que des entités"))
+                .and(classes().that().resideInAPackage("com.joutio.*.application.aggregate..").and().areTopLevelClasses()
                         .should().beAssignableTo(AggregateRoot.class)
-                        .because("domain/aggregate ne contient que des racines"))
+                        .because("application/aggregate ne contient que des racines"))
+                .and(noClasses().should().resideInAnyPackage("com.joutio.*.domain.aggregate..",
+                                "com.joutio.*.domain.entity..", "com.joutio.*.domain.port..")
+                        .because("racines, entités et ports vivent dans l'application, hors du contrat publié"))
                 .and(classes().that().areAssignableTo(Identifier.class).and().areNotInterfaces()
                         .should().resideInAPackage("com.joutio.*.domain.identifier..")
                         .andShould().haveSimpleNameEndingWith("Identifier")
@@ -146,7 +151,7 @@ public final class JoutioArchitectureRules {
     }
 
     /**
-     * Aucun I/O ni modèle de lecture dans un agrégat : ni port, ni type de {@code domain/query/} dans l'état d'une
+     * Aucun I/O ni modèle de lecture dans un agrégat : ni port ({@code application/port/}), ni type de {@code domain/query/} dans l'état d'une
      * racine ou d'une entité, ni port en paramètre d'un handler de commande, sauf un port annoté
      * {@code @AggregatePort} (interne au service et synchrone, injecté par Axon).
      */
@@ -163,7 +168,7 @@ public final class JoutioArchitectureRules {
                         Stream.<JavaCodeUnit>concat(type.getMethods().stream(), type.getConstructors().stream())
                                 .filter(unit -> unit.isAnnotatedWith(CommandHandler.class))
                                 .forEach(unit -> unit.getRawParameterTypes().stream()
-                                        .filter(raw -> raw.getPackageName().contains(".domain.port."))
+                                        .filter(raw -> raw.getPackageName().contains(".application.port."))
                                         .filter(raw -> !raw.isAnnotatedWith(AGGREGATE_PORT))
                                         .forEach(raw -> events.add(SimpleConditionEvent.violated(unit,
                                                 unit.getFullName() + " injects " + raw.getName()))));
@@ -234,11 +239,14 @@ public final class JoutioArchitectureRules {
                 .allowEmptyShould(true);
     }
 
-    /** Les ports entrants sont des {@code @PrimaryPort}, les ports sortants des {@code @SecondaryPort}. */
+    /**
+     * Les ports vivent dans l'application ({@code application/port/in}, {@code application/port/out}) : entrants
+     * {@code @PrimaryPort}, sortants {@code @SecondaryPort}.
+     */
     public static ArchRule ports() {
-        return CompositeArchRule.of(classes().that().resideInAPackage("com.joutio.*.domain.port.in..")
+        return CompositeArchRule.of(classes().that().resideInAPackage("com.joutio.*.application.port.in..")
                         .and().areInterfaces().should().beAnnotatedWith(PrimaryPort.class).allowEmptyShould(true))
-                .and(classes().that().resideInAPackage("com.joutio.*.domain.port.out..")
+                .and(classes().that().resideInAPackage("com.joutio.*.application.port.out..")
                         .and().areInterfaces().should().beAnnotatedWith(SecondaryPort.class).allowEmptyShould(true));
     }
 
@@ -275,7 +283,7 @@ public final class JoutioArchitectureRules {
 
     private static boolean isPortOrQuery(JavaClass raw) {
         String pkg = raw.getPackageName();
-        return pkg.startsWith("com.joutio.") && (pkg.contains(".domain.port.") || pkg.endsWith(".domain.query")
+        return pkg.startsWith("com.joutio.") && (pkg.contains(".application.port.") || pkg.endsWith(".domain.query")
                 || pkg.contains(".domain.query."));
     }
 

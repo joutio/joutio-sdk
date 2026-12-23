@@ -48,10 +48,9 @@ import java.util.Optional;
  * Messages du bus de requêtes ↔ messages du proto d'Axon Server.
  *
  * <p>S'appuie sur les sérialiseurs d'{@code axon-server-connector} ({@link QuerySerializer},
- * {@link SubscriptionMessageSerializer}), avec le sérialiseur Jackson du bus (codec {@link EventEnvelopeModule}).
- * Un payload reçu reste sérialisé jusqu'à sa lecture ({@link SerializedMessage}) : {@code serializePayload} avec le
- * même sérialiseur rend les octets reçus ({@code BusSerializer#payloadJson}). Trois adaptations gardent la forme des
- * réponses :</p>
+ * {@link SubscriptionMessageSerializer}), avec le sérialiseur Jackson du bus.
+ * Un payload reçu reste sérialisé jusqu'à sa lecture ({@link SerializedMessage}). Trois adaptations gardent la forme
+ * des réponses :</p>
  * <ul>
  *     <li>un {@code ResponseType} optionnel voyage en {@link RawOptionalResponseType} : Axon le dégraderait en
  *     réponse simple ;</li>

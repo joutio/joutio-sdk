@@ -33,11 +33,8 @@ public class AxonEventStoreErasureService {
 
     @Transactional
     public void eraseAggregate(String aggregateId) {
-        int events = jdbcTemplate.update(
-                "DELETE FROM domain_event_entry WHERE aggregate_identifier = ?", aggregateId);
-        int snapshots = jdbcTemplate.update(
-                "DELETE FROM snapshot_event_entry WHERE aggregate_identifier = ?", aggregateId);
-        logger.info("Event store erased for aggregate {}: {} event(s), {} snapshot(s)",
-                aggregateId, events, snapshots);
+        int events = jdbcTemplate.update("DELETE FROM domain_event_entry WHERE aggregate_identifier = ?", aggregateId);
+        int snapshots = jdbcTemplate.update("DELETE FROM snapshot_event_entry WHERE aggregate_identifier = ?", aggregateId);
+        logger.info("Event store erased for aggregate {}: {} event(s), {} snapshot(s)", aggregateId, events, snapshots);
     }
 }

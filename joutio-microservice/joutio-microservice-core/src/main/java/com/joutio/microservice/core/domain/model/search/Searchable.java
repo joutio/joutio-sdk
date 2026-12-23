@@ -11,6 +11,8 @@ import java.lang.annotation.Target;
  * - {@code type}  : type sémantique du champ, utilisé pour valider les opérateurs et convertir les valeurs.
  * - {@code alias} : nom public exposé dans les DTOs/responses et reçu dans les filtres client.
  *                   Si vide, le nom du champ Java est utilisé comme alias.
+ * - {@code text}  : champ parcouru par la saisie libre ({@link TextQuery}) ; {@code STRING} seulement, et sa valeur
+ *                   est stockée normalisée par {@link TextQuery#normalize(String)}.
  *
  * Exemple :
  * <pre>
@@ -33,5 +35,10 @@ public @interface Searchable {
      * Si non renseigné, le nom du champ Java est utilisé.
      */
     String alias() default "";
+
+    /**
+     * Champ parcouru par la saisie libre d'une recherche.
+     */
+    boolean text() default false;
 }
 

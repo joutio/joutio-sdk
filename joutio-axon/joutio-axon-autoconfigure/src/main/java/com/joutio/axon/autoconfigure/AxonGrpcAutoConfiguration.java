@@ -15,7 +15,6 @@ import com.joutio.axon.grpc.command.GrpcCommandRouter;
 import com.joutio.axon.grpc.membership.LocalCapabilities;
 import com.joutio.axon.grpc.membership.Membership;
 import com.joutio.axon.grpc.membership.MembershipGrpcService;
-import com.joutio.axon.grpc.query.EventEnvelopeModule;
 import com.joutio.axon.grpc.query.GrpcDistributedQueryBus;
 import com.joutio.axon.grpc.query.QueryCodec;
 import com.joutio.axon.grpc.query.QueryGrpcService;
@@ -154,18 +153,15 @@ public class AxonGrpcAutoConfiguration {
     }
 
     /**
-     * Sérialiseur des messages du bus : une copie de l'{@link ObjectMapper} du transport Axon (tolérant aux constantes
-     * d'énumération inconnues, {@link AxonObjectMapperAutoConfiguration}), enrichie du codec
-     * {@link EventEnvelopeModule}. Les sérialiseurs général, message et événement d'Axon (format de l'event store)
-     * restent inchangés.
+     * Sérialiseur des messages du bus, sur l'{@link ObjectMapper} du transport Axon (tolérant aux constantes
+     * d'énumération inconnues, {@link AxonObjectMapperAutoConfiguration}). Les sérialiseurs général, message et
+     * événement d'Axon (format de l'event store) restent distincts.
      */
     @Bean
     public BusSerializer grpcBusSerializer(@Qualifier(AxonObjectMapperAutoConfiguration.AXON_OBJECT_MAPPER) ObjectMapper objectMapper,
                                            RevisionResolver revisionResolver) {
-        ObjectMapper busObjectMapper = objectMapper.copy();
-        busObjectMapper.registerModule(new EventEnvelopeModule());
         return new BusSerializer(JacksonSerializer.builder()
-                .objectMapper(busObjectMapper)
+                .objectMapper(objectMapper)
                 .revisionResolver(revisionResolver)
                 .build());
     }

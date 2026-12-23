@@ -2,6 +2,8 @@ package com.joutio.microservice.exception;
 
 import com.joutio.microservice.MicroserviceProperties;
 import com.joutio.microservice.core.domain.exception.BaseProblem;
+import com.joutio.microservice.core.domain.exception.LanguageProblems;
+import com.joutio.microservice.core.domain.model.i18n.Language;
 import com.joutio.microservice.core.domain.exception.ProblemCategory;
 import com.joutio.microservice.core.infrastructure.in.api.response.ExceptionResponse;
 import org.axonframework.queryhandling.QueryExecutionException;
@@ -15,9 +17,11 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.context.request.ServletWebRequest;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.Map;
+import java.util.concurrent.CompletionException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -82,10 +86,59 @@ class GlobalExceptionHandlerTest {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/boom");
 
         ResponseEntity<ExceptionResponse> response =
-                handler.handleGlobalException(new RuntimeException("boom"), new ServletWebRequest(request));
+                handler.handleGlobalException(new RuntimeException("boom"), request);
 
         assertThat(response.getStatusCode().value()).isEqualTo(500);
         assertThat(response.getBody().type()).isEqualTo("internal-server-error");
+    }
+
+    @Test
+    void problemThrownByAControllerAnswersWithItsCategory() {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/sign-ins/missing");
+
+        ResponseEntity<ExceptionResponse> response = handler.handleGlobalException(
+                new TestProblem("sign-in-not-found", ProblemCategory.BUSINESS_RESOURCE_MISSING), request);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(404);
+        assertThat(response.getBody().type()).isEqualTo("sign-in-not-found");
+        assertThat(response.getBody().context()).containsEntry("key", "value");
+        assertThat(response.getBody().path()).isEqualTo("/api/sign-ins/missing");
+    }
+
+    @Test
+    void wrappedProblemAnswersWithItsCategory() {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/screens/home");
+
+        ResponseEntity<ExceptionResponse> response = handler.handleGlobalException(new CompletionException(
+                new TestProblem("cannot-follow-self", ProblemCategory.BUSINESS_INVALID_COMMAND)), request);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(400);
+        assertThat(response.getBody().type()).isEqualTo("cannot-follow-self");
+    }
+
+    @Test
+    void pathVariableRefusedByItsConversionAnswersWithTheConversionProblem() {
+        MockHttpServletRequest request = new MockHttpServletRequest("PUT", "/api/topics/t/names/xx");
+        MethodArgumentTypeMismatchException ex = new MethodArgumentTypeMismatchException("xx", Language.class,
+                "language", null, new LanguageProblems.UnsupportedLanguageProblem("xx"));
+
+        ResponseEntity<ExceptionResponse> response = handler.handleMethodArgumentTypeMismatchException(ex, request);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(400);
+        assertThat(response.getBody().type()).isEqualTo("urn:joutio:language:unsupported");
+        assertThat(response.getBody().context()).containsEntry("language", "xx");
+    }
+
+    @Test
+    void pathVariableNotConvertibleIsABadRequest() {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/games/g/rounds/x/answer");
+        MethodArgumentTypeMismatchException ex = new MethodArgumentTypeMismatchException("x", int.class,
+                "round", null, new NumberFormatException("For input string: \"x\""));
+
+        ResponseEntity<ExceptionResponse> response = handler.handleMethodArgumentTypeMismatchException(ex, request);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(400);
+        assertThat(response.getBody().type()).isEqualTo("invalid-request-parameter");
     }
 
     @Test

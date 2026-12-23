@@ -10,7 +10,6 @@ import com.joutio.axon.grpc.command.GrpcCommandRouter;
 import com.joutio.axon.grpc.membership.LocalCapabilities;
 import com.joutio.axon.grpc.membership.Membership;
 import com.joutio.axon.grpc.membership.MembershipGrpcService;
-import com.joutio.axon.grpc.query.EventEnvelopeModule;
 import com.joutio.axon.grpc.query.GrpcDistributedQueryBus;
 import com.joutio.axon.grpc.query.QueryCodec;
 import com.joutio.axon.grpc.query.QueryGrpcService;
@@ -62,7 +61,6 @@ public final class GrpcTestCluster implements AutoCloseable {
                 .objectMapper(JsonMapper.builder()
                         .addModule(new Jdk8Module())
                         .addModule(new JavaTimeModule())
-                        .addModule(new EventEnvelopeModule())
                         .build())
                 .build();
     }

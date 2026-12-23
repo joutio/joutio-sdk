@@ -29,5 +29,15 @@ public enum ProblemCategory {
     /**
      * Ressource métier manquante (Query)
      */
-    BUSINESS_RESOURCE_MISSING
+    BUSINESS_RESOURCE_MISSING,
+
+    /**
+     * Commande en conflit avec un état existant (défi déjà en attente, salon déjà ouvert sur le sujet) : HTTP 409.
+     */
+    BUSINESS_CONFLICT,
+
+    /**
+     * Plafond du plan atteint (défis, salons, sujets) : HTTP 429.
+     */
+    BUSINESS_QUOTA_EXCEEDED
 }
