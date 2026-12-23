@@ -1,3 +1,17 @@
+## [0.9.0](https://github.com/joutio/joutio-sdk/compare/v0.8.1...v0.9.0) (2026-12-23)
+
+### ⚠ BREAKING CHANGES
+
+* AggregatePort moved to com.joutio.microservice.core.application.port;
+EventEnvelope, IdResponse and ResponseEntityBuilder are gone.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01SY4koa9iWd37JKs7uutTNQ
+
+### Features
+
+* serve screens from services with typed search and web conversions ([67c6f22](https://github.com/joutio/joutio-sdk/commit/67c6f22e3c34aa5a21dd826219a71946341313fe))
+
 ## [0.8.1](https://github.com/joutio/joutio-sdk/compare/v0.8.0...v0.8.1) (2026-12-15)
 
 ### Bug Fixes
